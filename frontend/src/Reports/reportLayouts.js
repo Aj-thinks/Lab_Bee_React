@@ -176,6 +176,9 @@ export const PAGE_BREAKS = [
 export const pageBreaksOf = (content) => ({ afterTables: true, stages: true, graphs: true, ...(content?.pageBreaks || {}) });
 
 /** Where a report's photos can go, in print order */
+/** A report photo: not a graph / test document ("graph") nor an attachment ("annex") */
+export const isReportPhoto = (p) => !["graph", "annex"].includes(p?.phase);
+
 export const PHOTO_PLACES = [
   ["before", "Before test"],
   ["setup", "Test setup"],
@@ -230,7 +233,7 @@ export const defaultSamples = (content) => {
 /** The samples in print order: the report's list, plus any group a photo already has */
 export const samplesOf = (content, photos = []) => {
   const saved = content?.photoSamples?.length ? content.photoSamples : defaultSamples(content);
-  const extra = photos.filter((p) => p.phase !== "graph").map((p) => (p.group || "").trim()).filter(Boolean);
+  const extra = photos.filter(isReportPhoto).map((p) => (p.group || "").trim()).filter(Boolean);
   // every batch has its place (a list saved before the report had batches gets them too); a
   // batch no longer in Table 03 stays only while it has photos
   const batches = reportBatches(content).map((b) => b.group);

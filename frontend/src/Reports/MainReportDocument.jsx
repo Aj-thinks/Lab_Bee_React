@@ -8,6 +8,7 @@ import { createChamberSection, createEUTInfoTable } from "./EUTInfoTable";
 import { createTestDetailsInfoTable } from "./TestDetailsInfoTable";
 import { testPhotoParts } from "./CompleteTestImages";
 import { graphBlocks } from "./TestGraphImages";
+import { annexBlocks } from "./Annexures";
 import { endOfTheReportLine } from "./EndOfReportText";
 import { breaksIntoNextParagraph, pageBreakParagraph, tableNumbering } from "./Report_Functions/docxHelpers";
 import { pageBreaksOf } from "./reportLayouts";
@@ -53,7 +54,7 @@ const pageMargins = {
 /**
  * The report's page sections: the main part in portrait, Appendix A photos, and each graph or
  * document in its own orientation, right after the photos of its group (an ESS report goes
- * portrait, landscape, portrait, landscape, portrait) or at the end. The disclaimer always ends
+ * portrait, landscape, portrait, landscape, portrait) or at the end, then the attachments (Annexure-1, 2...). The disclaimer always ends
  * the report on a portrait page. A graph document (or a run of graphs) starts a new page.
  * @param {string[]} [embeds] - collects the Word files to put in as they are
  * @returns {Array<{ landscape: boolean, children: Array }>}
@@ -109,6 +110,9 @@ export const reportFlow = async (comprehensiveData, reportConfig, embeds = []) =
     }
   }
   for (const b of blocks) if (!placed.has(b)) add(b.landscape, b.children, b.newPage && graphPage, b.document);
+
+  // the attachments (Annexure-1, 2...), each on a new page, after everything else
+  for (const b of annexBlocks(reportConfig, embeds)) add(b.landscape, b.children, true, b.document);
 
   add(false, endOfTheReportLine());
   return flow;

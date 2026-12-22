@@ -1277,11 +1277,12 @@ async function saveFile(w, kind, buffer, originalName, ext, version = null) {
 }
 
 // The final can be made only when the customer asked for it and Accounts released the job card
-// (Administration: whenever there is a draft)
-async function finalGate(w, me) {
+// (Administration: whenever there is a draft). anyStage: a final made outside Lab Bee, whose
+// review and customer approval were done outside too - Accounts' OK and the checks still apply.
+async function finalGate(w, me, { anyStage = false } = {}) {
   if (!w) throw fail(409, "Generate or upload the draft of this report first");
   if (me?.isAdmin) return;
-  if (!["accepted", "final_issued"].includes(w.stage)) {
+  if (!anyStage && !["accepted", "final_issued"].includes(w.stage)) {
     throw fail(
       409,
       `The report is "${STAGES[w.stage] || w.stage}". The final report is made after the customer accepts the draft and asks for the final.`,
@@ -1687,21 +1688,27 @@ async function makeFinal(req) {
   };
 }
 
-// The uploaded final PDF becomes the issue: customer link (and its QR code, kept in Lab Bee)
-async function issueFromFile(me, fileId, { reason } = {}) {
+// The uploaded final PDF becomes the issue: customer link (and its QR code, kept in Lab Bee).
+// A final made outside Lab Bee (outsideFinal) gives its numbers (meta), its own final Word if
+// one was uploaded with it (wordFileId), and anyStage.
+async function issueFromFile(me, fileId, { reason, meta: given = null, wordFileId = null, anyStage = false } = {}) {
   const [f] = await query("SELECT * FROM ts1_report_files WHERE id = ?", [
     fileId,
   ]);
   if (!f || f.kind !== "final_pdf") throw fail(404, "Final PDF not found");
   if (f.issue_id) throw fail(409, "This PDF was already issued");
   const w = await workflowRow(f.test_detail_id);
-  await finalGate(w, me);
+  await finalGate(w, me, { anyStage });
 
-  const [word] = await query(
-    "SELECT * FROM ts1_report_files WHERE workflow_id = ? AND kind = 'final_word' ORDER BY id DESC LIMIT 1",
-    [w.id],
-  );
-  const meta = parseJson(word?.meta, {});
+  const [word] = wordFileId
+    ? await query("SELECT * FROM ts1_report_files WHERE id = ? AND workflow_id = ? AND kind = 'final_word'", [wordFileId, w.id])
+    : given
+      ? []
+      : await query(
+          "SELECT * FROM ts1_report_files WHERE workflow_id = ? AND kind = 'final_word' ORDER BY id DESC LIMIT 1",
+          [w.id],
+        );
+  const meta = given || parseJson(word?.meta, {});
   const nums = await numbersOf(w);
   // an amendment is issued under its own number (149-A1/...), with the ULR of the report it amends
   const am = await openAmendmentOf(w);
@@ -1784,6 +1791,7 @@ async function issueFromFile(me, fileId, { reason } = {}) {
           testCode: meta.testCode || nums.testCode || null,
           chambers: meta.chambers || nums.chambers || [],
           fileId: f.id,
+          ...(meta.outside ? { outside: true } : {}),
         }),
       ],
     );
@@ -1858,6 +1866,123 @@ async function issueFile(req) {
   return issueFromFile(me, parseInt(req.params.fileId), {
     reason: req.body?.reason,
   });
+}
+
+// ---- A final report made outside Lab Bee ------------------------------------------------------
+//
+// A report prepared, reviewed and approved outside Lab Bee (in Word, by hand, or for a test
+// whose report was started before Lab Bee): its final PDF, and its final Word if there is one,
+// are uploaded with the numbers printed on them and issued at once - customer link, QR code,
+// report register and history, as for a final made here. Lab Bee does not ask for the review and
+// customer steps (they were done outside; the note says how and is kept in the history).
+// Accounts' OK and the required report checks still apply (Administration: always allowed).
+// Lab Bee changes nothing in these files: the PDF is the one issued.
+async function outsideFinal(req) {
+  const me = await whoIs(req);
+  if (!me.inReportsTeam && !me.isReviewer)
+    throw fail(403, "Only the reports team, the Quality team and the Lab Manager can issue a report made outside Lab Bee");
+  const id = parseInt(req.params.testDetailId);
+  const b = req.body || {};
+  const pdf = req.files?.pdf?.[0];
+  const word = req.files?.word?.[0];
+  if (!pdf?.buffer?.length) throw fail(400, "Choose the final PDF");
+  if (pdf.buffer.subarray(0, 5).toString() !== "%PDF-") throw fail(400, "The final report must be a PDF file");
+  if (word && word.buffer.subarray(0, 2).toString() !== "PK")
+    throw fail(400, "The final Word must be a .docx file (in Word: File > Save As > Word Document)");
+  const reportNumber = String(b.reportNumber || "").trim().slice(0, 255);
+  if (!reportNumber) throw fail(400, "Enter the report number printed on the report");
+  const reportType = ["NABL", "NON-NABL"].includes(b.reportType) ? b.reportType : null;
+  if (!reportType) throw fail(400, "Pick the report type: NABL or NON-NABL");
+  const ulrNumber = String(b.ulrNumber || "").trim().slice(0, 255);
+  if (reportType === "NABL" && !ulrNumber) throw fail(400, "Enter the ULR number printed on the report: a NABL report has one");
+  if (!b.issueDate || !dayjs(b.issueDate).isValid()) throw fail(400, "Enter the issue date printed on the report");
+  const issueDate = dayjs(b.issueDate).format("YYYY-MM-DD");
+  if (dayjs(issueDate).isAfter(dayjs(), "day")) throw fail(400, "The issue date can't be in the future");
+  const note = String(b.note || "").trim().slice(0, 1000);
+  if (!note) throw fail(400, "Say how the report was prepared and checked outside Lab Bee (kept in the report's history)");
+
+  const [test] = await query("SELECT id, jc_number, testName FROM tests_details WHERE id = ?", [id]);
+  if (!test) throw fail(404, "This test is not saved yet. Save the job card first.");
+  let w = await workflowRow(id);
+  if (!w) {
+    const [other] = await query(
+      "SELECT report_number FROM ts1_report_workflow WHERE JSON_CONTAINS(test_ids, ?)",
+      [JSON.stringify(id)],
+    );
+    if (other) throw fail(409, `This test is part of report ${other.report_number || "(no number yet)"}: open that report.`);
+  }
+  if (w?.stage === "final_issued")
+    throw fail(409, "This report is already issued. To replace it, upload the new final PDF under Final report (a re-issue), or amend it.");
+  if (w && (await openAmendmentOf(w))) throw fail(409, "This report is being amended: finish or cancel the amendment first");
+  // the same number issued for another report is almost always a typing slip
+  const [taken] = await query(
+    "SELECT jc_number FROM ts1_report_issues WHERE report_number = ? AND status = 'valid' AND workflow_id <> ? LIMIT 1",
+    [reportNumber, w?.id || 0],
+  );
+  if (taken) throw fail(409, `Report number ${reportNumber} is already issued (JC ${taken.jc_number}). Check the number.`);
+  // Accounts' OK and the checks, before anything is saved (the report may not be in Lab Bee yet)
+  await finalGate(w || { id: 0, jc_number: test.jc_number, test_detail_id: id, stage: "prepared" }, me, { anyStage: true });
+
+  // who signed it (optional): names kept with the issue
+  const people = await query("SELECT id, name, designation FROM ts1_report_signatories");
+  const picked = parseJson(b.signers, {}) || {};
+  const signers = SLOTS.map((slot) => {
+    const p = people.find((x) => x.id === Number(picked[slot]));
+    return p ? { slot, id: p.id, name: p.name, designation: p.designation || "", signed: true } : null;
+  }).filter(Boolean);
+
+  if (!w) {
+    // the report's test rows: this one and the others of the same job card it covers
+    const asked = parseJson(b.testIds, []);
+    const others = Array.isArray(asked) ? asked.map(Number).filter((x) => x && x !== id) : [];
+    const sameJc = others.length
+      ? (await query("SELECT id FROM tests_details WHERE jc_number = ? AND id IN (?)", [test.jc_number, others])).map((r) => r.id)
+      : [];
+    await query(
+      `INSERT INTO ts1_report_workflow (test_detail_id, jc_number, test_ids, test_name, stage, stage_since, report_number, report_type, draft_version, updated_by)
+       VALUES (?, ?, ?, ?, 'prepared', NOW(), ?, ?, 0, ?)`,
+      [id, test.jc_number, JSON.stringify([id, ...sameJc]), String(b.testName || test.testName || "").slice(0, 1000) || null, reportNumber, reportType, me.name],
+    );
+  } else {
+    await query("UPDATE ts1_report_workflow SET report_number = ?, report_type = ?, updated_by = ? WHERE id = ?", [reportNumber, reportType, me.name, w.id]);
+  }
+  w = await workflowRow(id);
+  await setTestNumbers(w, reportNumber, me);
+
+  const meta = {
+    reportNumber,
+    ulrNumber: ulrNumber || null,
+    reportType,
+    issueDate,
+    signers,
+    outside: true,
+    from: "Made outside Lab Bee",
+  };
+  const keep = async (kind, file, ext) => {
+    const saved = await saveFile(w, kind, file.buffer, file.originalname, ext);
+    const res = await query(
+      `INSERT INTO ts1_report_files (workflow_id, test_detail_id, jc_number, kind, version, source, file_name, file_path, size, sha256, note, meta, uploaded_by, uploaded_by_id)
+       VALUES (?, ?, ?, ?, ?, 'uploaded', ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        w.id, w.test_detail_id, w.jc_number, kind, saved.version,
+        String(file.originalname || `report.${ext}`).slice(0, 500), saved.rel, file.buffer.length, sha256(file.buffer),
+        "Made outside Lab Bee", JSON.stringify(meta), me.name, me.id,
+      ],
+    );
+    return res.insertId;
+  };
+  const wordFileId = word ? await keep("final_word", word, "docx") : null;
+  const pdfFileId = await keep("final_pdf", pdf, "pdf");
+  await logEvent(
+    w,
+    "outside_final",
+    w.stage,
+    w.stage,
+    `Final made outside Lab Bee uploaded (${word ? "PDF and Word" : "PDF"}): ${reportNumber}${ulrNumber ? `, ULR ${ulrNumber}` : ""}, issued ${dayjs(issueDate).format("DD-MM-YYYY")} - ${note}`,
+    me,
+  );
+  const issued = await issueFromFile(me, pdfFileId, { meta, wordFileId, anyStage: true });
+  return { ...issued, stage: (await workflowRow(id)).stage };
 }
 
 // ---- Amendments -------------------------------------------------------------------------------
@@ -2787,6 +2912,7 @@ async function workflowOf(me, jcNumber) {
           hasPdf: !!x.pdf_path,
           hasWord: !!x.docx_path,
           qr: qrOf.get(x.id) || null,
+          outside: !!parseJson(x.meta, {}).outside, // made outside Lab Bee
         })),
       files: files
         .filter((f) => f.workflow_id === w.id)
@@ -2844,7 +2970,8 @@ async function workflowOf(me, jcNumber) {
       issues: [],
       files: [],
       events: [],
-      checks: [],
+      // ticked before a final made outside Lab Bee is issued (the report isn't in Lab Bee yet)
+      checks: reportItems({ test_detail_id: r.id }, items, ticks, me),
     }));
 
   return {
@@ -3862,6 +3989,14 @@ function ts1ReportWorkflowAPIs(app, { tablesReady = false } = {}) {
   );
   app.get("/api/ts1/reports/files/:fileId", handle(sendFile));
   app.post("/api/ts1/reports/files/:fileId/issue", handle(issueFile));
+  app.post(
+    "/api/ts1/reports/:testDetailId/outside-final",
+    upload.fields([
+      { name: "pdf", maxCount: 1 },
+      { name: "word", maxCount: 1 },
+    ]),
+    handle(outsideFinal),
+  );
   app.post("/api/ts1/reports/:testDetailId/final-word", handle(makeFinal));
   app.get("/api/ts1/reports/amend-options", handle(amendOptions));
   app.post("/api/ts1/reports/:testDetailId/amend", handle(startAmendment));

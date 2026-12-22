@@ -36,6 +36,7 @@ import { serverBaseAddress } from "../../Pages/APIPage";
 import DocumentPreviewModal from "../../components/DocumentPreviewModal";
 import FinalReleaseBox from "./FinalReleaseBox";
 import { AmendmentBox, AmendmentList, StartAmendment } from "./Amendments";
+import OutsideFinal from "./OutsideFinal";
 import {
   ACTIONS_FOR,
   AFTER_CUSTOMER_ACTIONS,
@@ -82,6 +83,7 @@ const ACTION_TEXT = {
   amend_started: "Amendment started",
   amend_cancelled: "Amendment cancelled",
   amended: "Amended report issued",
+  outside_final: "Final made outside Lab Bee",
 };
 
 const SLOTS = [
@@ -374,6 +376,9 @@ export default function ReportPanel({ report, me, release, jcNumber, onChanged, 
   const [issueNow, setIssueNow] = useState(true);
   const [reason, setReason] = useState("");
   const [viewing, setViewing] = useState(null); // { documentBlob, fileName, fileType, title, draft }
+  // a Word file made outside Lab Bee for a report not in Lab Bee yet: its number and type
+  const [draftNumber, setDraftNumber] = useState(report.reportNumber || "");
+  const [draftType, setDraftType] = useState(report.reportType || "");
   const [opening, setOpening] = useState(false);
 
   const isNew = report.stage === "to_prepare";
@@ -481,12 +486,18 @@ export default function ReportPanel({ report, me, release, jcNumber, onChanged, 
     onChanged?.();
   };
 
+  const needsNumber = !report.reportNumber;
   const uploadDraft = async (file, text) => {
     if (!file) return;
+    if (needsNumber && !draftNumber.trim()) throw new Error("Enter the report number of this Word file");
+    if (needsNumber && !draftType) throw new Error("Pick the report type: NABL or NON-NABL");
     const r = await uploadReportFile(report.testDetailId, file, {
       kind: "draft",
       note: text,
       testName: isNew ? report.testName : undefined,
+      testIds: isNew ? report.testIds : undefined,
+      reportNumber: needsNumber ? draftNumber.trim() : undefined,
+      reportType: needsNumber ? draftType : undefined,
     });
     toast.success(`Word version ${r.version} saved`);
     if (r.amendWarnings?.length) toast.warning(`Amendment: ${r.amendWarnings.join(" · ")}`, { autoClose: 12000 });
@@ -747,6 +758,11 @@ export default function ReportPanel({ report, me, release, jcNumber, onChanged, 
         </Box>
       )}
 
+      {/* A final report made outside Lab Bee: issued as it is */}
+      {report.stage !== "final_issued" && !amending && (me?.inReportsTeam || me?.isReviewer) && (
+        <OutsideFinal report={report} me={me} released={released} onDone={onChanged} />
+      )}
+
       {/* Final */}
       {(finalOpen || report.issues.length > 0) && (
         <>
@@ -901,6 +917,7 @@ export default function ReportPanel({ report, me, release, jcNumber, onChanged, 
                         Issue {i.version} · {i.reportNumber}
                         {i.ulrNumber ? ` · ULR ${i.ulrNumber}` : ""}{" "}
                         {i.amendmentNo && <Chip size="small" color="warning" variant="outlined" sx={{ ml: 1 }} label={`Amendment A${i.amendmentNo}`} />}
+                        {i.outside && <Chip size="small" variant="outlined" sx={{ ml: 1 }} label="Made outside Lab Bee" />}
                         <Chip
                           size="small"
                           sx={{ ml: 1 }}
@@ -953,8 +970,23 @@ export default function ReportPanel({ report, me, release, jcNumber, onChanged, 
           <UploadBox
             accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
             button="Upload a Word version"
-            hint="After editing the report in Word, upload it here. Every version is kept."
+            hint={
+              needsNumber
+                ? "A report made in Word outside Lab Bee can start here too: upload it with its report number, then send it for review as usual. Every version is kept."
+                : "After editing the report in Word, upload it here. Every version is kept."
+            }
             onUpload={uploadDraft}
+            extra={
+              needsNumber && (
+                <Stack direction={{ xs: "column", sm: "row" }} spacing={1} alignItems={{ sm: "center" }}>
+                  <TextField size="small" required label="Report number" value={draftNumber} onChange={(e) => setDraftNumber(e.target.value)} />
+                  <TextField select size="small" required label="Report type" value={draftType} onChange={(e) => setDraftType(e.target.value)} sx={{ minWidth: 160 }}>
+                    <MenuItem value="NABL">NABL</MenuItem>
+                    <MenuItem value="NON-NABL">NON-NABL</MenuItem>
+                  </TextField>
+                </Stack>
+              )
+            }
           />
         </Stack>
       )}

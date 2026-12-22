@@ -11,7 +11,7 @@
  */
 
 import { AlignmentType, ImageRun, Paragraph, Table, TableCell, TableRow, TextRun, VerticalAlign, WidthType } from "docx";
-import { FAMILIES, batchOfGroup, groupTitle, pageBreaksOf, photoModeOf, samplesOf, testTitle } from "./reportLayouts";
+import { FAMILIES, batchOfGroup, groupTitle, isReportPhoto, pageBreaksOf, photoModeOf, samplesOf, testTitle } from "./reportLayouts";
 import { createCaptionParagraph, fitInBox, pageBreakParagraph } from "./Report_Functions/docxHelpers";
 
 const PHASES = [
@@ -216,7 +216,7 @@ const byPhase = (photos, withGroups, noSetupTitle = false) => {
  */
 export const testPhotoParts = (comprehensiveData, reportConfig) => {
   const content = reportConfig?.content;
-  const photos = (reportConfig?.photos || []).filter((p) => p.dataUrl && p.phase !== "graph");
+  const photos = (reportConfig?.photos || []).filter((p) => p.dataUrl && isReportPhoto(p));
   const samples = samplesOf(content, photos);
   const mode = photoModeOf(content);
 

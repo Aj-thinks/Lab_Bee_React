@@ -1,6 +1,6 @@
 import axios from "axios";
 import { serverBaseAddress } from "../../Pages/APIPage";
-import { PHOTO_PLACES } from "../../Reports/reportLayouts";
+import { PHOTO_PLACES, isReportPhoto } from "../../Reports/reportLayouts";
 
 // Report photos: prepared in the browser (turned upright, big phone photos shrunk; graphs are
 // never shrunk), stored on the server per report, and loaded as data URLs when a report is generated.
@@ -140,6 +140,23 @@ export async function prepareGraphFile(file) {
   if (/\.pdf$/i.test(file.name)) throw new Error(`${file.name}: a PDF can't be copied into the report. Add its pages as images, or the Word file.`);
   return prepareGraphImage(file);
 }
+
+/**
+ * An attachment (annexure, e.g. the list of sample serial numbers) ready to upload: an image (kept
+ * as sharp as it is), a Word file, or an Excel / CSV sheet (printed in the report as a table)
+ */
+export async function prepareAnnexFile(file) {
+  if (/\.(docx?|xlsx|xls|csv)$/i.test(file.name)) {
+    if (file.size > MAX_GRAPH_BYTES) throw new Error(`${file.name}: the file is too big (25 MB at most)`);
+    return { file, name: file.name };
+  }
+  if (/\.pdf$/i.test(file.name)) {
+    throw new Error(`${file.name}: a PDF can't be copied into the report. Open it in Word and save it as .docx, or add its pages as images.`);
+  }
+  return prepareGraphImage(file);
+}
+
+export { isReportPhoto };
 
 export const listPhotos = (testDetailId) =>
   axios.get(`${serverBaseAddress}/api/ts1/reports/${testDetailId}/photos`).then((r) => r.data.photos || []);
