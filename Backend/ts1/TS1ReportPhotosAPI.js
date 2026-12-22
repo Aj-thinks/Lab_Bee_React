@@ -9,17 +9,25 @@ const { fail } = require("./jobcardRows");
 // Photos of a TS1 report, kept on the server so every draft (and the builder's live preview)
 // uses them without uploading again. Each photo has a phase (before / setup / an axis / during / after),
 // an optional group (a serial number, an axis, a sub-test...), a caption, its size on the page
-// and its place in the order. The browser shrinks big phone photos before uploading.
+// and its place in the order. The browser shrinks big phone photos before
+// uploading (never graphs: they keep the quality they came with).
 // Graphs and test documents are kept the same way in the "graph" phase: an image or a Word file
 // (e.g. the vibration controller's report), portrait or landscape, printed after the photos of
 // its group or at the end of the report.
+// Attachments (annexures: e.g. the list of sample serial numbers) are kept in the "annex" phase:
+// an image, a Word file or an Excel / CSV sheet (printed as a table), each under its own
+// "Annexure N" heading at the end of the report.
 
 const query = (sql, params) => db.promise().query(sql, params).then(([rows]) => rows);
 const PHOTO_PHASES = ["before", "setup", "axis_x", "axis_y", "axis_z", "during", "after"];
-const PHASES = [...PHOTO_PHASES, "graph"];
+const PHASES = [...PHOTO_PHASES, "graph", "annex"];
+const DOCUMENT_PHASES = ["graph", "annex"]; // Word files may go in these
 const LAYOUTS = ["half", "full", "portrait", "landscape"];
 const MAX_FILE = 25 * 1024 * 1024;
 const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+const XLS = "application/vnd.ms-excel";
+const CSV = "text/csv";
 
 async function ensurePhotoTables() {
   await query(`
@@ -104,7 +112,7 @@ const oldWordToDocx = (f) =>
 async function list(req) {
   await wf().whoIs(req);
   const t = await testOf(parseInt(req.params.testDetailId));
-  const rows = await query("SELECT * FROM ts1_report_photos WHERE test_detail_id = ? ORDER BY FIELD(phase, 'before', 'setup', 'axis_x', 'axis_y', 'axis_z', 'during', 'after', 'graph'), sort_order, id", [t.id]);
+  const rows = await query("SELECT * FROM ts1_report_photos WHERE test_detail_id = ? ORDER BY FIELD(phase, 'before', 'setup', 'axis_x', 'axis_y', 'axis_z', 'during', 'after', 'graph', 'annex'), sort_order, id", [t.id]);
   return { photos: rows.map(out) };
 }
 
@@ -114,7 +122,7 @@ async function upload(req) {
   const files = req.files || [];
   if (!files.length) throw fail(400, "No photos arrived");
   const phase = PHASES.includes(req.body?.phase) ? req.body.phase : "setup";
-  const layout = LAYOUTS.includes(req.body?.layout) ? req.body.layout : phase === "graph" ? "portrait" : "half";
+  const layout = LAYOUTS.includes(req.body?.layout) ? req.body.layout : DOCUMENT_PHASES.includes(phase) ? "portrait" : "half";
   const group = String(req.body?.group || "").trim().slice(0, 255) || null;
   // a label typed before uploading goes on every photo of this upload
   const label = labelOf(req.body?.label);
@@ -126,30 +134,46 @@ async function upload(req) {
   // everything is checked (and old Word files converted) first, so a bad file saves nothing
   const ready = [];
   for (const f of files) {
-    const isOldWord = phase === "graph" && /\.doc$/i.test(f.originalname || "");
+    const name = String(f.originalname || "");
+    const isOldWord = DOCUMENT_PHASES.includes(phase) && /\.doc$/i.test(name);
     const b = isOldWord ? await oldWordToDocx(f) : f.buffer;
     const isJpeg = b[0] === 0xff && b[1] === 0xd8;
     const isPng = b.length > 8 && b.readUInt32BE(0) === 0x89504e47;
-    const isDocx = phase === "graph" && /\.docx?$/i.test(f.originalname || "") && b[0] === 0x50 && b[1] === 0x4b;
-    if (!isJpeg && !isPng && !isDocx) {
-      throw fail(400, phase === "graph"
-        ? `${f.originalname}: use a JPG or PNG image, or a Word file (.doc or .docx)`
-        : `${f.originalname}: only JPG and PNG photos can be used (save HEIC photos as JPG)`);
+    const isZip = b[0] === 0x50 && b[1] === 0x4b;
+    const isDocx = DOCUMENT_PHASES.includes(phase) && /\.docx?$/i.test(name) && isZip;
+    // an attachment may also be a sheet (e.g. the serial numbers): printed as a table
+    const sheet =
+      phase !== "annex"
+        ? null
+        : /\.xlsx$/i.test(name) && isZip
+          ? XLSX
+          : /\.xls$/i.test(name) && b.length > 8 && b.readUInt32BE(0) === 0xd0cf11e0
+            ? XLS
+            : /\.csv$/i.test(name) && !b.subarray(0, 4096).includes(0)
+              ? CSV
+              : null;
+    if (!isJpeg && !isPng && !isDocx && !sheet) {
+      throw fail(400, phase === "annex"
+        ? `${name}: use a JPG or PNG image, a Word file (.doc or .docx) or an Excel / CSV file (.xlsx, .xls, .csv). A PDF: open it in Word and save it as .docx, or add its pages as images.`
+        : phase === "graph"
+          ? `${name}: use a JPG or PNG image, or a Word file (.doc or .docx)`
+          : `${name}: only JPG and PNG photos can be used (save HEIC photos as JPG)`);
     }
-    ready.push({ f, b, isJpeg, isDocx });
+    ready.push({ f, b, isJpeg, isDocx, sheet });
   }
   const saved = [];
   let order = m;
-  for (const { f, b, isJpeg, isDocx } of ready) {
-    const size = isDocx ? null : imageSize(b);
+  for (const { f, b, isJpeg, isDocx, sheet } of ready) {
+    const size = isDocx || sheet ? null : imageSize(b);
     order += 10;
-    const name = `${dayjs().format("YYYYMMDD-HHmmss")}_${Math.random().toString(36).slice(2, 8)}.${isDocx ? "docx" : isJpeg ? "jpg" : "png"}`;
+    const ext = isDocx ? "docx" : sheet ? { [XLSX]: "xlsx", [XLS]: "xls", [CSV]: "csv" }[sheet] : isJpeg ? "jpg" : "png";
+    const name = `${dayjs().format("YYYYMMDD-HHmmss")}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
     await fs.writeFile(path.join(folder, name), b);
     const res = await query(
       `INSERT INTO ts1_report_photos (test_detail_id, jc_number, phase, group_label, label, label_place, label_align, layout, sort_order, file_path, original_name, mime, width, height, size, uploaded_by)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [t.id, t.jc_number, phase, group, label, labelPlace, labelAlign, layout, order, wf().relOf(path.join(folder, name)), String(f.originalname || "").slice(0, 500),
-        isDocx ? DOCX : isJpeg ? "image/jpeg" : "image/png", size?.w || null, size?.h || null, b.length, me.name],
+        isDocx ? DOCX : sheet || (isJpeg ? "image/jpeg" : "image/png"), size?.w || null, size?.h || null, b.length, me.name],
     );
     saved.push(res.insertId);
   }

@@ -33,7 +33,7 @@ export const STAGE_TEXT = {
 };
 
 export const STAGE_HELP = {
-  to_prepare: "Test finished - generate the report in the job card, or upload its Word file.",
+  to_prepare: "Test finished - generate the report in the job card, upload its Word file, or upload the final made outside Lab Bee.",
   prepared: "Draft ready. Check the latest Word version and send it for review, or skip the review (give the reason).",
   in_review: "Waiting for the Quality team / Lab Manager to review the latest Word version.",
   returned: "The reviewer asked for changes. Upload the corrected Word version, then send it for review again.",
@@ -204,6 +204,26 @@ export const uploadReportFile = (testDetailId, file, fields = {}, fileName) => {
   }
   return axios
     .post(`${serverBaseAddress}/api/ts1/reports/${testDetailId}/files`, form, { timeout: 5 * 60 * 1000 })
+    .then((r) => {
+      reportsChanged();
+      return r.data;
+    });
+};
+
+/**
+ * Issue a final report made outside Lab Bee: its PDF (and final Word, optional) with the numbers
+ * printed on it - { reportNumber, reportType, ulrNumber, issueDate, signers, note, testIds, testName }
+ */
+export const issueOutsideFinal = (testDetailId, { pdf, word, ...fields }) => {
+  const form = new FormData();
+  form.append("pdf", pdf, pdf.name || "report.pdf");
+  if (word) form.append("word", word, word.name || "report.docx");
+  for (const [k, v] of Object.entries(fields)) {
+    if (v === undefined || v === null) continue;
+    form.append(k, typeof v === "object" ? JSON.stringify(v) : String(v));
+  }
+  return axios
+    .post(`${serverBaseAddress}/api/ts1/reports/${testDetailId}/outside-final`, form, { timeout: 5 * 60 * 1000 })
     .then((r) => {
       reportsChanged();
       return r.data;

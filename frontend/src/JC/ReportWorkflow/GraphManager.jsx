@@ -27,7 +27,7 @@ import CloseIcon from "@mui/icons-material/Close";
 import GraphMaker from "../../GraphMaker/GraphMaker";
 import { toast } from "react-toastify";
 import { errorText } from "./reportWorkflow";
-import { deletePhoto, listPhotos, photoThumb, prepareGraphFile, reorderPhotos, updatePhoto, uploadPhotos } from "./reportPhotos";
+import { deletePhoto, isReportPhoto, listPhotos, photoThumb, prepareGraphFile, reorderPhotos, updatePhoto, uploadPhotos } from "./reportPhotos";
 import { FAMILIES, batchGroup, batchOfGroup, dataPageModeOf, familyOf, groupTitle, photoModeOf, reportBatches, samplesOf } from "../../Reports/reportLayouts";
 
 const isImage = (f) => /^image\//.test(f.mime || "");
@@ -100,7 +100,7 @@ export default function GraphManager({ testDetailId, content, onChanged }) {
     listPhotos(testDetailId)
       .then((list) => {
         setFiles(list.filter((p) => p.phase === "graph"));
-        setPhotos(list.filter((p) => p.phase !== "graph"));
+        setPhotos(list.filter(isReportPhoto));
       })
       .catch((e) => toast.error(errorText(e, "Could not load the graphs")));
   }, [testDetailId]);

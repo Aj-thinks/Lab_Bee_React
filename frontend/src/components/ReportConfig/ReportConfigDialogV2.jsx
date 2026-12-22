@@ -44,12 +44,13 @@ import LivePreview from "./LivePreview";
 import SectionCard from "./SectionCard";
 import PhotoManager from "../../JC/ReportWorkflow/PhotoManager";
 import GraphManager from "../../JC/ReportWorkflow/GraphManager";
+import AnnexManager from "../../JC/ReportWorkflow/AnnexManager";
 import DataTablesEditor from "./DataTablesEditor";
 import HelpOutlineIcon from "@mui/icons-material/HelpOutline";
 import { HelpSections } from "../help/HelpButton";
 import { REPORT_HELP } from "../help/reportHelp";
 import { PHASES, listPhotos } from "../../JC/ReportWorkflow/reportPhotos";
-import { customTablesOf, defaultContent, eutRowsOf, photoModeOf, withFamily } from "../../Reports/reportLayouts";
+import { customTablesOf, defaultContent, eutRowsOf, isReportPhoto, photoModeOf, withFamily } from "../../Reports/reportLayouts";
 import { DEFAULT_PRESSURE } from "../../Reports/GeneralInfoTable";
 
 dayjs.extend(advancedFormat);
@@ -463,7 +464,7 @@ const ReportConfigDialogV2 = ({
   const labConditions = content?.lab || {};
   const setLab = (key, value) => setContent((c) => (c ? { ...c, lab: { ...(c.lab || {}), [key]: value } } : c));
 
-  const steps = ["Report Info", "Report Content", "Photos", "Logo & Graphs", "Review"];
+  const steps = ["Report Info", "Report Content", "Photos", "Logo, Graphs & Attachments", "Review"];
 
   const renderStepContent = (step) => {
     switch (step) {
@@ -659,12 +660,16 @@ const ReportConfigDialogV2 = ({
               <GraphManager testDetailId={testDetailId} content={content} onChanged={() => setPhotosVersion((v) => v + 1)} />
             </SectionCard>
             <DataTablesEditor reportData={reportData} content={content} onContent={(patch) => setContent((c) => ({ ...c, ...patch }))} />
+            <SectionCard title="Attachments (annexures)">
+              <AnnexManager testDetailId={testDetailId} onChanged={() => setPhotosVersion((v) => v + 1)} />
+            </SectionCard>
           </Box>
         );
 
       case 4: {
-        const photos = (fileCounts || []).filter((p) => p.phase !== "graph");
+        const photos = (fileCounts || []).filter(isReportPhoto);
         const graphs = (fileCounts || []).filter((p) => p.phase === "graph");
+        const annexes = (fileCounts || []).filter((p) => p.phase === "annex");
         return (
           <Box>
             <Alert severity="info" sx={{ mb: 2 }}>
@@ -713,7 +718,7 @@ const ReportConfigDialogV2 = ({
                 })()}
               </Typography>
             </SectionCard>
-            <SectionCard title="Photos, graphs and logo">
+            <SectionCard title="Photos, graphs, attachments and logo">
               <Typography variant="body2">
                 {photoModeOf(content) === "sample" ? "Sample wise" : "All together"}:{" "}
                 {PHASES.filter(([k]) => photos.some((p) => p.phase === k))
@@ -724,6 +729,7 @@ const ReportConfigDialogV2 = ({
                 Graphs and documents: {graphs.length}
                 {graphs.length ? ` (${graphs.filter((g) => g.layout === "landscape").length} landscape)` : ""}
               </Typography>
+              <Typography variant="body2">Attachments (annexures): {annexes.length}</Typography>
               <Typography variant="body2">Customer logo: {logo.on && logo.data ? "included" : "not included"}</Typography>
             </SectionCard>
           </Box>

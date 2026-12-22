@@ -34,7 +34,7 @@ import FormatAlignCenterIcon from "@mui/icons-material/FormatAlignCenter";
 import FormatAlignRightIcon from "@mui/icons-material/FormatAlignRight";
 import { toast } from "react-toastify";
 import { errorText } from "./reportWorkflow";
-import { PHASES, deletePhoto, listPhotos, photoThumb, preparePhoto, reorderPhotos, updatePhoto, uploadPhotos } from "./reportPhotos";
+import { PHASES, deletePhoto, isReportPhoto, listPhotos, photoThumb, preparePhoto, reorderPhotos, updatePhoto, uploadPhotos } from "./reportPhotos";
 import {
   FAMILIES,
   PAGE_BREAKS,
@@ -196,7 +196,7 @@ export default function PhotoManager({ testDetailId, content, onContent, onChang
   const load = useCallback(() => {
     if (!testDetailId) return;
     listPhotos(testDetailId)
-      .then((list) => setPhotos(list.filter((p) => p.phase !== "graph")))
+      .then((list) => setPhotos(list.filter(isReportPhoto)))
       .catch((e) => toast.error(errorText(e, "Could not load the photos")));
   }, [testDetailId]);
   useEffect(() => {

@@ -5,18 +5,20 @@ import {
   AccordionDetails,
   AccordionSummary,
   Box,
+  Button,
   Drawer,
   IconButton,
   Tooltip,
   Typography,
 } from "@mui/material";
 import HelpOutlineIcon from "@mui/icons-material/HelpOutline";
+import DownloadIcon from "@mui/icons-material/Download";
 import CloseIcon from "@mui/icons-material/Close";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import { PAGE_HELP, PROCESS_HELP } from "./helpContent";
 
 export function HelpSections({ help }) {
-  return help.sections.map((s) => (
+  const sections = help.sections.map((s) => (
     <Box key={s.heading} mb={2}>
       <Typography variant="subtitle2" fontWeight={700} gutterBottom>
         {s.heading}
@@ -30,6 +32,17 @@ export function HelpSections({ help }) {
       </Box>
     </Box>
   ));
+  // the same help as a Word user manual, to read or print
+  return help.manualUrl ? (
+    <>
+      <Button size="small" variant="outlined" startIcon={<DownloadIcon />} href={help.manualUrl} download sx={{ mb: 2 }}>
+        Download the user manual (Word)
+      </Button>
+      {sections}
+    </>
+  ) : (
+    sections
+  );
 }
 
 //"?" button in the app bar: help for the current page plus the
