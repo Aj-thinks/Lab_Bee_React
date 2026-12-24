@@ -286,6 +286,7 @@ const EMAIL_INTAKE_COLUMNS = {
     departments_unsure: "TINYINT(1) NOT NULL DEFAULT 0", // some tests could not be placed: a person should choose
     departments_by: "INT DEFAULT NULL", // set by a person (then never changed automatically)
     owner_id: "INT DEFAULT NULL",
+    lead_owner_id: "INT DEFAULT NULL", // the sales person following it up (Leads & Follow-ups page)
     quote_requested: "TINYINT(1) NOT NULL DEFAULT 0",
     feasibility_result: "VARCHAR(20) DEFAULT NULL",
     quotation_ref: "VARCHAR(255) DEFAULT NULL",

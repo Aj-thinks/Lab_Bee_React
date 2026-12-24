@@ -516,7 +516,7 @@ export default function SidenavigationBar() {
               {filteredItems.map((item) => (
                 <BottomNavigationAction
                   key={item.i}
-                  label={item.label}
+                  label={item.shortLabel || item.label}
                   icon={
                     <GradientIcon gradientId={`${item.gradientId}_mob`}>
                       {item.icon}

@@ -44,6 +44,33 @@ export const PROCESS_HELP = {
 };
 
 export const PAGE_HELP = {
+  sales_leads: {
+    title: "Leads & Follow-ups",
+    summary: "Every possible customer in one list: the leads you add yourself and the enquiries that arrive by email.",
+    sections: [
+      {
+        heading: "Daily use",
+        points: [
+          "To follow up - open leads that need you now: the follow-up date has come, or none is set. Start here every day.",
+          "Add lead - for customers found by phone, visit, reference, exhibition and so on. Email enquiries appear by themselves.",
+          "Click a lead to log a follow-up: how, what was discussed, and the next date.",
+          "When the customer decides, click Converted or Not converted. Not converted needs a reason.",
+          "The first person to log a follow-up on an email enquiry handles it from then on. \"Handled by\" gives it to someone else.",
+        ],
+      },
+      {
+        heading: "Email enquiries",
+        points: [
+          "They are the same records as on the Enquiries page. Marking one Converted or Not converted here also closes the enquiry there.",
+          "Not an enquiry - removes a mail that is not from a possible customer, for example an advertisement.",
+        ],
+      },
+      {
+        heading: "Dashboard (Administration only)",
+        points: ["Leads captured, followed up and converted by each person, the reasons for lost leads, and where leads come from."],
+      },
+    ],
+  },
   // TS1 test reports: made from the job card, followed on the Reports page
   jobcard: { ...REPORT_HELP, title: "Job card - test reports" },
   ts1_reports: REPORT_HELP,

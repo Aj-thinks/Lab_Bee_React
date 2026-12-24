@@ -471,6 +471,10 @@ aiAdminAPIs(app);
 const { initEnquiryNotifications } = require("./FeasibilityAutomation/enquiry/notify");
 initEnquiryNotifications(io, labbeeUsers);
 
+// Leads & Follow-ups: leads added by sales plus the email enquiries
+const { leadsAPIs } = require("./leads/LeadsAPI");
+leadsAPIs(app);
+
 const { chamberSpecsAPIs } = require("./FeasibilityAutomation/ChamberSpecsAPI");
 chamberSpecsAPIs(app);
 

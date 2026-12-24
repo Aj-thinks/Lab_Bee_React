@@ -416,6 +416,26 @@ const ACTIONS = {
   },
 };
 
+// Leads & Follow-ups page (Backend/leads/LeadsAPI.js): sales log follow-ups and the result
+// of an email enquiry in any open stage, because the customer may decide before the steps
+// are finished. Written to the timeline as the normal action (logAs); no buttons for them
+// on the Enquiries page (leadsOnly). The first sales person to act handles the lead.
+const leadAction = (name, label) => ({
+  label,
+  logAs: name,
+  leadsOnly: true,
+  from: OPEN_STAGES,
+  who: "sales",
+  run: async (ctx) => {
+    const out = await ACTIONS[name].run(ctx);
+    const takes = !ctx.request.lead_owner_id && SALES.includes(ctx.user.department);
+    return { ...out, set: { ...out.set, ...(takes ? { lead_owner_id: ctx.user.id } : {}) } };
+  },
+});
+ACTIONS.lead_followup = leadAction("followup_note", "Log follow-up");
+ACTIONS.lead_won = leadAction("won", "Converted");
+ACTIONS.lead_lost = leadAction("lost", "Not converted");
+
 const who = (request) => (request.company_name ? ` (${request.company_name})` : "");
 
 const loadUser = async (userId) => {
@@ -439,7 +459,7 @@ const canDo = (request, user, action) =>
 
 // Actions this user can do on this request now (for the buttons)
 const availableActions = (request, user) =>
-  Object.keys(ACTIONS).filter((a) => canDo(request, user, a));
+  Object.keys(ACTIONS).filter((a) => !ACTIONS[a].leadsOnly && canDo(request, user, a));
 
 // Whether the request waits for this user: in their team's stage and theirs or unassigned
 const isMyTurn = (request, user) => {
@@ -501,7 +521,7 @@ const applyAction = async (requestId, action, userId, body = {}) => {
   if (out.after) await out.after();
   await recordEvent(query, {
     requestId,
-    action,
+    action: def.logAs || action,
     fromStage: request.stage,
     toStage: to,
     userId: user.id,

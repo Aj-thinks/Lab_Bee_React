@@ -21,7 +21,7 @@ const fail = (status, message) => Object.assign(new Error(message), { status });
 // Side-menu items (the frontend's Pages/menuCatalog.js has their labels, icons and paths)
 const MENU_KEYS = [
   "home", "org_docs", "assistant",
-  "rfq_inbox", "rfq_dashboard", "future_scope", "quotations", "quotation_essentials", "quotation_settings", "marketing",
+  "rfq_inbox", "rfq_dashboard", "future_scope", "quotations", "sales_leads", "quotation_essentials", "quotation_settings", "marketing",
   "ts1_jobcards", "ts1_jc_allocation", "ts1_reports", "ts1_graph_maker", "ts1_slot_booking", "ts1_chambers", "ts1_breakdowns", "ts1_hours", "ts1_jc_essentials", "ts1_jc_settings",
   "ts2_jobcards", "ts2_jc_allocation", "ts2_slot_booking", "ts2_calibration",
   "nabl_scope", "test_types", "test_pricing", "chamber_specs", "test_durations",
@@ -116,6 +116,8 @@ const NEW_MENUS = [
   // The EUT / test tables in the TS1 job card preview: the departments that saw them before it
   // could be ticked (Administration always sees them)
   ["ts1_jc_test_tables", ["TS1 Testing", "Reports & Scrutiny", "Accounts"]],
+  // Leads & Follow-ups: the sales teams
+  ["sales_leads", ["Marketing", "Accounts"]],
 ];
 // New items given once to everyone who has another item: [key, copied from]
 const COPIED_MENUS = [

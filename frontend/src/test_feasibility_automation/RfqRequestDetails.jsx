@@ -125,6 +125,7 @@ const EVENT_TEXT = {
   sent_to_ai: () => "Confidential email sent to the AI",
   handle_manually: () => "Confidential email: handled manually",
   thank_you: () => "Thank-you email",
+  lead_owner: () => "Lead given to",
 };
 
 const PREVIEWABLE = ["pdf", "png", "jpg", "jpeg", "gif", "bmp", "webp", "docx"];

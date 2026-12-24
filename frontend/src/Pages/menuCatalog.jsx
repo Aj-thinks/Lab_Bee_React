@@ -32,6 +32,7 @@ import CompareArrowsIcon from "@mui/icons-material/CompareArrows";
 import ShowChartIcon from "@mui/icons-material/ShowChart";
 import TableChartIcon from "@mui/icons-material/TableChart";
 import MarkEmailReadIcon from "@mui/icons-material/MarkEmailRead";
+import PhoneInTalkIcon from "@mui/icons-material/PhoneInTalk";
 
 // Side-menu groups, in their usual order (a department's own group is shown first)
 export const MENU_GROUPS = [
@@ -93,6 +94,15 @@ export const MENU_ITEMS = [
     also: ["quotation"],
     group: "sales",
     icon: <CurrencyRupeeIcon />,
+  },
+  {
+    // leads found by sales and the email enquiries: follow-ups and results
+    key: "sales_leads",
+    label: "Leads & Follow-ups",
+    shortLabel: "Leads", // bottom bar on phones
+    path: "/sales_leads",
+    group: "sales",
+    icon: <PhoneInTalkIcon />,
   },
   {
     key: "quotation_essentials",
