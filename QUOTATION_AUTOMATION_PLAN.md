@@ -38,7 +38,7 @@ Each handoff added hours or days. The goal is:
 These were agreed earlier and still apply.
 
 1. **Customer data stays in the lab.** All AI reading runs on the lab's own model (a llama-server on the GPU PC, `AI_PROVIDER=local`). The code refuses to create a Claude client unless `AI_PROVIDER=claude` is set on purpose. No customer text goes to an outside AI service.
-2. **Confidential mail is never read by the AI automatically.** Defence customers (HAL, BEL, DRDO, ISRO, …) and mails marked confidential wait until a staff member clicks **Send to AI** or **Handle manually**.
+2. **Confidential mail waits for a person by default.** Defence customers (HAL, BEL, DRDO, ISRO, …) and mails marked confidential wait until a staff member clicks **Send to AI** or **Handle manually**. Since 2026-12-24 Administration can let the lab's **own** AI read them without the click (Enquiry Automation → Email reading, **off by default**; see 3.3). Never Claude.
 3. **The AI only reads.** It copies what the customer wrote. Feasibility, chamber choice, test hours, price and the NABL suggestion are calculated by fixed rules in code. Missing test conditions are listed for the customer to answer. The system may suggest a value, but it counts only after a tester accepts it.
 4. **A person approves everything that is sent to a customer.** Today staff copy the drafted text into Outlook and send it themselves. **The one agreed exception** is the thank-you email to new enquiries in section 4 (asked for on 2026-12-15, widened to every new enquiry on 2026-12-22). It is a fixed text written by us, not an AI answer, and it makes no promise about feasibility or price.
 5. **Nothing is lost.** Every mail is stored once (`inbound_emails`), errors are retried, and when the AI PC is off, mails wait until it is back.
@@ -59,7 +59,8 @@ Customer ──email──► sales@beanalytic.com (Microsoft 365)
                           │
    [2] Checks before the AI ─── confidentialityPolicy.js, emailIntakeAgent.js
          ├─ confidential? ──► no AI; staff choose "Send to AI" or "Handle manually"
-         ├─ staff mail?   ──► no AI; added to the enquiry's history
+         ├─ staff reply, or staff writing to an outside company?
+         │                ──► no AI; added to the enquiry's history
          └─ otherwise     ──► [3]
                           │
    [3] Local AI reads it ────── localIntakeAgent.js (llama-server at LOCAL_LLM_URL)
@@ -84,7 +85,7 @@ Customer ──email──► sales@beanalytic.com (Microsoft 365)
 | When | `intake/intakeScheduler.js` checks the settings every minute and reads the mailbox at the interval set on the **Enquiry Automation** page (default 5 minutes), when reading is switched on there. The first run looks back 24 hours (a setting). Later runs start 15 minutes before the last successful run. Each run is logged in `intake_runs`. |
 | What is read | Inbox, up to 100 mails per run, oldest first, so a forward comes after the mail it forwards. For each mail the adapter reads the body (plain text), the attachments, mails forwarded as attachments (parsed by `parseEmail.js`) and the confidentiality markers: Outlook sensitivity, Purview label and categories. |
 | Stored | One row per mail in `inbound_emails`. `internet_message_id` is unique, so a mail is never handled twice. Files are saved to `rfq-files/<year>/email-<id>/` (or `RFQ_FILES_DIR`) by `enquiry/attachments.js` and can be opened from the enquiry. Confidential mails' files are stored too; they stay on our server. |
-| Errors | A failed mail (`decision = 'error'`) is tried again after 10 minutes, at most 3 times. While the AI PC is off, the mail waits and the wait does not count as a failed try. |
+| Errors | A failed mail (`decision = 'error'`) is tried again after 10 minutes, at most 3 times. If it was moved to another folder it is found there; if it was deleted, Lab Bee stops trying. While the AI PC is off, the mail waits and the wait does not count as a failed try. |
 
 ### 3.3 Step 2: checks before the AI
 
@@ -98,7 +99,9 @@ In this order (`intake/emailIntakeAgent.js`):
    - a restricted domain or keyword (HAL, BEL, DRDO, ISRO, CEMILAC, Indian Navy, defence, …) appears anywhere in it.
 
    More domains and keywords can be added on the Enquiry Automation page (Email reading tab). A confidential mail is decided from its subject only, and it waits for staff (`intake/confidentialHandling.js`).
-2. **Internal**: the sender's domain is one of the staff domains on the Enquiry Automation page (default `beanalytic.com`). No AI is used; the mail is added to its enquiry's history if one exists.
+
+   **With the setting "Read confidential emails with the lab's own AI automatically" on**, new confidential mails go to the local AI like any other. The enquiry stays marked Confidential, with the reasons and a Timeline entry. Mails with `[NO AI]` in the subject still wait, an enquiry staff chose to handle manually is not filled in, and enquiries already waiting still need the click. The setting has no effect with `AI_PROVIDER=claude`.
+2. **Internal**: the sender's domain is one of the staff domains on the Enquiry Automation page (default `beanalytic.com`). No AI is used; the mail is added to its enquiry's history if one exists. **Requests that staff pass on are read** (since 2026-12-24): forwards (`Fw:` / `Fwd:`), and new mails written only to our own addresses, with the request attached, pasted or in the staff member's own words. The customer is the outside company named in the mail, and no thank-you is sent. Not read: replies (`Re:`), and mails staff write to an outside address.
 3. Everything else goes to the AI.
 
 ### 3.4 Step 3: the AI reads the mail
@@ -258,7 +261,7 @@ Default text (edit it on the page):
 > To introduce ourselves, please find our company brochure attached. BE Analytic Solutions is an NABL-accredited laboratory in Bangalore offering environmental and mechanical testing, EMI/EMC testing, reliability engineering, software and training services.
 
 Placeholders:
-- `{name}`: the sender's display name ("Sharma, Rahul" becomes "Rahul Sharma"); "Sir/Madam" when there is none.
+- `{name}`: the sender's display name ("Sharma, Rahul" becomes "Rahul Sharma"); "Sir/Madam" when there is none. Keep the word `name` itself in the braces: any other word in braces, such as `{Anil}`, is refused when saving, as every customer would see it as written.
 - `{subject}`: their subject without Re:/Fw:.
 - `{brochure}`: the paragraph above for new customers. It is removed for everyone else.
 
@@ -307,7 +310,7 @@ Set on the Enquiry Automation page.
 
 ### 4.5 Safety
 
-- **Only one server sends.** `MAILBOX_SEND_ALLOWED=true` in `.env.production` on the **live server only**. Dev and live read the same mailbox with separate databases, so only one may reply. Without it, a server prepares and sends no thank-you; only "Send a test to me" works there.
+- **Only one server sends.** `MAILBOX_SEND_ALLOWED=true` in `.env.production` on the **live server only**. Dev and live read the same mailbox with separate databases, so only one may reply. Without it, a server prepares and sends no thank-you; only "Send a test" works there.
 - **Fixed text only.** No AI, and no customer data except their name and subject.
 - The thank-you carries `Auto-Submitted: auto-replied` (RFC 3834), so other auto-responders don't answer it. When a person clicks Send, this header is left out.
 - **Test list.** While it holds addresses, nobody else gets a thank-you. Use it with staff Gmail addresses to test on the live server.
@@ -323,7 +326,7 @@ All calls go to `https://graph.microsoft.com/v1.0/users/sales@beanalytic.com/…
 | Has anyone replied in the thread? | `GET /messages?$filter=conversationId eq '…'` | Mail.Read |
 | Have we written to this domain before? | `GET /mailFolders/sentitems/messages?$search="acme.com"` | Mail.Read |
 | Send the reply, with brochures, in the thread | `POST /messages/{id}/reply` with the whole mail as MIME (built with nodemailer's MailComposer) | **Mail.Send** |
-| "Send a test to me" | `POST /sendMail` (MIME) | **Mail.Send** |
+| "Send a test" | `POST /sendMail` (MIME) | **Mail.Send** |
 
 **Mail.ReadWrite is not needed**, because no drafts are created in Outlook. The "Ask before sending" mode keeps the waiting thank-yous in Lab Bee instead.
 
@@ -338,12 +341,13 @@ The page is at `/enquiry_automation`, menu key `enquiry_automation`, in the Admi
   - the text and the new-customer paragraph, with a live preview of both versions;
   - brochures: upload, switch on or off, delete, with a size bar;
   - limits: months for "new customer", per day, maximum age, and the test addresses;
-  - **Send a test to me**: sends the saved text with the brochures to the logged-in user's email, from sales@.
+  - **Send a test**: sends the saved text with the brochures from sales@ to the logged-in user and the addresses in the test list (at most 10, one mail each).
 - **Thank-you list** tab: Waiting / Sent / Not sent / Failed, with the reason, a link to the enquiry, and **Send** and **Don't send** buttons.
 - **Email reading** tab:
   - reading on or off, the minutes between checks, and the first check's look-back;
   - staff domains;
-  - extra confidential domains and words (added to the built-in list).
+  - extra confidential domains and words (added to the built-in list);
+  - whether the lab's own AI reads confidential emails automatically (off by default).
 
   The scheduler checks these every minute, so a change applies without a restart.
 
@@ -397,10 +401,10 @@ The page is at `/enquiry_automation`, menu key `enquiry_automation`, in the Admi
 
 ### 4.11 Rollout
 
-1. **Now, on dev:** open Enquiry Automation, write the text, upload the brochures, and click **Send a test to me**. This works now, because Mail.Send is granted. Check the mail in Outlook and on a phone.
-2. **Section 5**, so the app reaches only sales@: done 2026-12-24; reading and **Send a test to me** both work.
+1. **Now, on dev:** open Enquiry Automation, write the text, upload the brochures, and click **Send a test**. This works now, because Mail.Send is granted. Check the mail in Outlook and on a phone.
+2. **Section 5**, so the app reaches only sales@: done 2026-12-24; reading and **Send a test** both work.
 3. **Deploy** to live with the local-AI tunnel (`LOCAL_LLM_LAPTOP_GUIDE.md` Part 4 for the RTX 5090 PC, Part 3 for the laptop). Add `MAILBOX_SEND_ALLOWED=true` to the live `.env.production`, then restart.
-4. **Live test** (full test list: `LOCAL_LLM_LAPTOP_GUIDE.md` step 22): put two staff Gmail addresses in the test list, mode **Ask before sending**. Send enquiries from them, then check the Thank-you list and the reply in Gmail.
+4. **Live test** (`LOCAL_LLM_LAPTOP_GUIDE.md` step 24, after the full test on dev in step 21): put two staff Gmail addresses in the test list, mode **Ask before sending**. Send enquiries from them, then check the Thank-you list and the reply in Gmail.
 5. **Pilot:** empty the test list and keep **Ask before sending** for about 2 weeks. Staff send or skip each one and note the wrong ones.
 6. Switch to **Send automatically**. Look at the Thank-you list after the first week.
 
@@ -411,7 +415,7 @@ The page is at `/enquiry_automation`, menu key `enquiry_automation`, in the Admi
 > **For:** the Microsoft 365 administrator of beanalytic.com.
 > **Goal:** let the existing Lab Bee app registration **read and send from** the `sales@beanalytic.com` mailbox **only**, and from no other mailbox in the company.
 > **Time:** about 30 minutes of work, plus up to 2 hours for Microsoft to apply the changes.
-> **Status:** set up on 2026-12-24. Scope and both roles work (sales@ InScope True, another mailbox False), admin consent for both Mail permissions was revoked in Entra, and reading sales@ works with no Mail permission in the token, and **Send a test to me** arrived. There was no old Application Access Policy, so E3 was not needed. **Left:** remove the two unused Mail rows in API permissions (E2) if still listed, and note the client secret's expiry date.
+> **Status:** set up on 2026-12-24. Scope and both roles work (sales@ InScope True, another mailbox False), admin consent for both Mail permissions was revoked in Entra, and reading sales@ works with no Mail permission in the token, and **Send a test** arrived. There was no old Application Access Policy, so E3 was not needed. The two unused Mail rows in API permissions are removed too. **Left:** note the client secret's expiry date.
 
 ### 5.0 What exists today, and what changes
 
@@ -532,7 +536,7 @@ Get-ApplicationAccessPolicy | Where-Object AppID -eq "<APP_ID>" | Remove-Applica
 node FeasibilityAutomation/scripts/testGraphMail.js --days 1
 ```
 
-It must list recent sales@ mails. It now says "No Mail.* permission in the token… expected"; that is correct with Exchange RBAC. Then on the Enquiry Automation page, **Send a test to me** must still arrive. If either shows `ErrorAccessDenied`, see 5.9.
+It must list recent sales@ mails. It now says "No Mail.* permission in the token… expected"; that is correct with Exchange RBAC. Then on the Enquiry Automation page, **Send a test** must still arrive. If either shows `ErrorAccessDenied`, see 5.9.
 
 ### 5.7 Part F: send the details to the Lab Bee admin
 
@@ -634,7 +638,7 @@ Qwen3-1.7B already runs on the Lab Bee server (`LOCAL_LLM_SERVER_GUIDE.md`; abou
 
 **Thank-you email:**
 - [ ] `thankYouDryRun.js --days 60` on live: every "REPLY" is a genuine new enquiry, and the brochure choice is right.
-- [ ] **Send a test to me**: text, signature and brochures look right in Outlook and on a phone, and the mail is not in spam.
+- [ ] **Send a test**: text, signature and brochures look right in Outlook and on a phone, and the mail is not in spam.
 - [ ] With the test list set: an enquiry from a new Gmail address appears as Waiting; **Send** puts the reply in the same thread in Gmail, with brochures and the right name.
 - [ ] A second enquiry from the same address within 24 hours gets none.
 - [ ] A staff reply before Send cancels it ("a staff member already replied").

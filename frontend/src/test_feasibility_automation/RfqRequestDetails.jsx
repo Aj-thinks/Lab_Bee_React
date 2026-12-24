@@ -122,7 +122,7 @@ const EVENT_TEXT = {
   customer_linked: (e) => `Customer: ${e.note || ""}`,
   draft_quote_failed: () => "Draft quote could not be prepared",
   quotation_saved: (e) => `Quotation saved: ${e.data?.quotation_ref || ""}${e.data?.quote_value != null ? `, ${rupees(e.data.quote_value)}` : ""}`,
-  sent_to_ai: () => "Confidential email sent to the AI",
+  sent_to_ai: (e) => (e.data?.automatic ? "Confidential email read by the lab's own AI" : "Confidential email sent to the AI"),
   handle_manually: () => "Confidential email: handled manually",
   thank_you: () => "Thank-you email",
   lead_owner: () => "Lead given to",
@@ -1010,7 +1010,7 @@ export default function RfqRequestDetails({ requestId, open, onClose, onChanged 
               <Paper variant="outlined" sx={{ p: 2, mb: 2.5, borderColor: "error.light", bgcolor: "#fff8f8" }}>
                 <Box display="flex" alignItems="center" gap={1} mb={1}>
                   <LockIcon color="error" fontSize="small" />
-                  <Typography fontWeight={700}>Confidential email - not sent to the AI</Typography>
+                  <Typography fontWeight={700}>{r.confidential_handling === "ai" ? "Confidential email" : "Confidential email - not sent to the AI"}</Typography>
                 </Box>
                 <Typography variant="body2" color="text.secondary" mb={1}>
                   Reason: {(flags.confidential_reasons || []).join("; ") || "–"}
@@ -1024,6 +1024,8 @@ export default function RfqRequestDetails({ requestId, open, onClose, onChanged 
                       Handle manually
                     </Button>
                   </Box>
+                ) : r.confidential_handling === "ai" && !r.confidential_handled_by ? (
+                  <Typography variant="body2">Read automatically by the lab&apos;s own AI on {formatDateTime(r.confidential_handled_at)}</Typography>
                 ) : (
                   <Typography variant="body2">
                     {r.confidential_handling === "ai" ? "Sent to the AI" : "Handled manually"} by{" "}
@@ -1256,7 +1258,7 @@ export default function RfqRequestDetails({ requestId, open, onClose, onChanged 
             <EnquiryCustomer requestId={requestId} onChanged={load} />
             <Box display="flex" gap={1} alignItems="center" flexWrap="wrap" mb={1.5}>
               {draft && canQuote && !notFeasible && (
-                <Button variant="contained" startIcon={<RequestQuoteIcon />} onClick={() => navigate(`/quotation?rfq=${requestId}`)}>
+                <Button variant="contained" startIcon={<RequestQuoteIcon />} onClick={() => navigate(`/quotation?rfq=${requestId}${window.location.pathname === "/rfq_inbox" ? "&from=inbox" : ""}`)}>
                   {draft.quotation_ids ? "Open in Quotation page again" : "Open in Quotation page"}
                 </Button>
               )}

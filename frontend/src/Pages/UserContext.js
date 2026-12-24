@@ -28,6 +28,7 @@ export const UserProvider = ({ children }) => {
   const [isLoading, setIsLoading] = useState(true); // loading state
   const [backendUnavailable, setBackendUnavailable] = useState(false);
   const consecutiveFailures = useRef(0);
+  const userKnown = useRef(false); // the logged-in user has been loaded
 
   // Public routes that don't require authentication
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -39,6 +40,7 @@ export const UserProvider = ({ children }) => {
 
   //Function to clear user context:
   const clearUserContext = useCallback(() => {
+    userKnown.current = false;
     setLoggedInUser("");
     setLoggedInUserDepartment("");
     setLoggedInUserRole("");
@@ -66,6 +68,10 @@ export const UserProvider = ({ children }) => {
       navigate("/", { replace: true });
     }
   }, [clearUserContext, navigate, location.pathname, isPublicRoute]);
+  // Latest version for the axios interceptor, which must stay registered during a page
+  // change: otherwise the first requests of the new page miss an ended session
+  const sessionInvalidRef = useRef(handleSessionInvalid);
+  sessionInvalidRef.current = handleSessionInvalid;
 
   const isBackendUnavailableError = useCallback((error) => {
     return (
@@ -93,6 +99,7 @@ export const UserProvider = ({ children }) => {
         try {
           const acc = await axios.get(`${serverBaseAddress}/api/access/me`);
           setAccess(acc.data);
+          userKnown.current = true;
         } catch {
           // a disabled user is logged out by the interceptor; otherwise keep the last access
         }
@@ -115,7 +122,9 @@ export const UserProvider = ({ children }) => {
   useEffect(() => {
     // Always fetch user data to check session validity
     // This ensures that when backend restarts, we detect invalid session
-    fetchLoggedInUser();
+    // Runs on every page change: the loader only before the user is known, as it
+    // unmounts the page just opened (which then loaded twice and lost its ?open=...)
+    fetchLoggedInUser({ showLoader: !userKnown.current });
   }, [fetchLoggedInUser]);
 
   useEffect(() => {
@@ -144,7 +153,7 @@ export const UserProvider = ({ children }) => {
           error.response?.status === 401 &&
           error.response?.data?.sessionInvalid
         ) {
-          handleSessionInvalid();
+          sessionInvalidRef.current();
         } else if (isBackendUnavailableError(error)) {
           consecutiveFailures.current += 1;
           if (consecutiveFailures.current >= 2) {
@@ -159,7 +168,7 @@ export const UserProvider = ({ children }) => {
     return () => {
       axios.interceptors.response.eject(interceptorId);
     };
-  }, [handleSessionInvalid, isBackendUnavailableError]);
+  }, [isBackendUnavailableError]);
 
   // Clear user context when navigating to public routes
   useEffect(() => {

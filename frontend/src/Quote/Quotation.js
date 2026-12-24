@@ -528,8 +528,8 @@ export default function Quotation() {
   };
 
   // To submit the data and store it in a database:
-  const handleSubmitETQuotation = async (e) => {
-    e.preventDefault();
+  const handleSubmitETQuotation = async (e, { blankLinesOk = false } = {}) => {
+    e?.preventDefault();
     setIsSubmitting(true);
 
     if (
@@ -583,6 +583,15 @@ export default function Quotation() {
 
     if (!isAtLeastOneRowIsFilled) {
       toast.error("Please enter atleast one row of the table.");
+      setIsSubmitting(false);
+      return;
+    }
+
+    // Tests without a price are easily overlooked: ask before saving
+    const isEmpty = (v) => v === "" || v === null || v === undefined;
+    const unpriced = tableData.filter((row) => row.testDescription && isEmpty(row.amount));
+    if (["Environmental Testing", "EMI & EMC"].includes(quoteCategory) && unpriced.length && !blankLinesOk) {
+      setBlankLines(unpriced.map((row) => ({ slno: row.slno, name: row.testDescription, noHours: isEmpty(row.duration) })));
       setIsSubmitting(false);
       return;
     }
@@ -819,6 +828,7 @@ export default function Quotation() {
 
   // After saving a quotation made from an enquiry: download it, then mark the enquiry "Quote sent"
   const [enquiryNext, setEnquiryNext] = useState(null); // {quotationId, dbId, value, followup}
+  const [blankLines, setBlankLines] = useState(null); // tests without a price, asked about before saving
   const [pdfId, setPdfId] = useState(null);
   const [markingSent, setMarkingSent] = useState(false);
   const nextWorkingDay = (days) => {
@@ -832,7 +842,9 @@ export default function Quotation() {
   };
   const leaveEnquiryNext = () => {
     setEnquiryNext(null);
-    navigate(-1);
+    // Back to the enquiry itself: the list drops ?open= from its address, so "back" alone lands on the bare list
+    if (searchParams.get("from") === "inbox") navigate(`/rfq_inbox?open=${rfqId}`, { replace: true });
+    else navigate(-1);
   };
   const markQuoteSent = async () => {
     setMarkingSent(true);
@@ -1711,6 +1723,38 @@ export default function Quotation() {
           {showPdfDialog && (
             <DocToPdf id={pdfId || editId} onClose={() => setShowPdfDialog(false)} />
           )}
+
+          <Dialog open={!!blankLines} onClose={() => setBlankLines(null)} maxWidth="sm" fullWidth>
+            <DialogTitle>
+              {blankLines?.length === 1 ? "One test has no price" : `${blankLines?.length || 0} tests have no price`}
+            </DialogTitle>
+            <DialogContent dividers>
+              {(blankLines || []).slice(0, 8).map((l, i) => (
+                <Typography key={i} variant="body2" gutterBottom>
+                  {l.slno}. {l.name.length > 120 ? `${l.name.slice(0, 120)}…` : l.name}
+                  {l.noHours ? " (no hours)" : ""}
+                </Typography>
+              ))}
+              {blankLines?.length > 8 && <Typography variant="body2">and {blankLines.length - 8} more</Typography>}
+              <Typography variant="body2" mt={1}>
+                The total does not include {blankLines?.length === 1 ? "it" : "them"}. Go back to enter the hours and the charge, or save as it is.
+              </Typography>
+            </DialogContent>
+            <DialogActions>
+              <Button
+                color="inherit"
+                onClick={() => {
+                  setBlankLines(null);
+                  handleSubmitETQuotation(null, { blankLinesOk: true });
+                }}
+              >
+                Save without a price
+              </Button>
+              <Button variant="contained" onClick={() => setBlankLines(null)}>
+                Go back
+              </Button>
+            </DialogActions>
+          </Dialog>
 
           {/* Saved from an enquiry: the next steps without going back to the enquiry */}
           <Dialog open={!!enquiryNext} onClose={() => !markingSent && leaveEnquiryNext()} maxWidth="xs" fullWidth>

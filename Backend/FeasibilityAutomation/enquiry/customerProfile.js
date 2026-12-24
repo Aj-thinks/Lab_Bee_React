@@ -9,6 +9,7 @@
 const { db } = require("../../db");
 const { forFeature } = require("../intake/claudeClient");
 const { isLocalAi } = require("../intake/localAi");
+const { aiMayReadRequest } = require("../intake/confidentialityPolicy");
 const { fetchBundle } = require("../intake/intakeService");
 const { isInternal, FREE_MAIL_DOMAINS } = require("../intake/emailIntakeAgent");
 const workflow = require("./workflow");
@@ -134,7 +135,7 @@ const clean = (v, max) => String(v ?? "").trim().slice(0, max);
 async function readCompany(requestId, { by = null } = {}) {
   const [request] = await query("SELECT * FROM feasibility_requests WHERE id = ?", [requestId]);
   if (!request) throw fail(404, "Enquiry not found");
-  if (request.is_confidential && request.confidential_handling !== "ai") {
+  if (!aiMayReadRequest(request)) {
     throw fail(409, "Confidential enquiry: it is not sent to the AI. Enter the company details yourself.");
   }
   const mails = await customerMails(requestId);
@@ -255,7 +256,7 @@ async function customerState(requestId) {
     customer: linked ? { ...customerRow(linked), gstin: linked.gstin, website: linked.website, logo_updated_at: logo?.updated_at || null } : null,
     matches: linked ? [] : await possibleMatches(request),
     suggestion: linked ? null : request.customer_suggestion || null,
-    ai_allowed: !request.is_confidential || request.confidential_handling === "ai",
+    ai_allowed: aiMayReadRequest(request),
   };
 }
 

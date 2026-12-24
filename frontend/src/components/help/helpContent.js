@@ -105,7 +105,7 @@ export const PAGE_HELP = {
           "Export Excel - every enquiry received in the selected period (all tabs), with sheets for the tests and their hours / prices, the timeline and the future scope items.",
           "Red time in the Stage column - the enquiry has been in that stage too long, or a follow-up is overdue.",
           "Click a row: the enquiry opens at the step it is in. Click a step, or Back / Next, to look at a step that is done - looking never moves the enquiry, only the action buttons do. Later steps are locked; click one to see what has to be done first. \"Emails & files\" and \"Timeline\" are always there. Something to check again after the reply or at the quote? Use More → \"Back to feasibility check\".",
-          "Confidential emails are not sent to the AI. Choose \"Send to AI\" or \"Handle manually\" in the enquiry.",
+          "Confidential emails wait: choose \"Send to AI\" or \"Handle manually\" in the enquiry. Administration can let the lab's own AI read them automatically (Enquiry Automation, Email reading); they stay marked Confidential.",
           "The list refreshes every minute. You also get a notification when something needs your team.",
         ],
       },

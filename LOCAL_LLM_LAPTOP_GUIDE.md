@@ -2,7 +2,7 @@
 
 This guide turns a PC with an NVIDIA card into an AI server and connects Lab Bee to it. No Lab Bee code changes are needed, only one setting: `LOCAL_LLM_URL`.
 
-**Using the RTX 5090 PC with live Lab Bee?** Go straight to [Part 4](#part-4-the-rtx-5090-pc-for-live-lab-bee). It says which earlier steps to use.
+**Using the RTX 5090 PC (Ubuntu)?** Go straight to [Part 4](#part-4-the-rtx-5090-pc-ubuntu-first-for-dev-then-for-live-lab-bee). It says which earlier steps to use.
 
 Related documents: [LOCAL_LLM_SERVER_GUIDE.md](LOCAL_LLM_SERVER_GUIDE.md) covers the model already running on the Lab Bee server, and [LOCAL_AI_PROGRESS.md](LOCAL_AI_PROGRESS.md) covers overall status.
 
@@ -13,7 +13,7 @@ Related documents: [LOCAL_LLM_SERVER_GUIDE.md](LOCAL_LLM_SERVER_GUIDE.md) covers
 | Name in this guide | What it is |
 |---|---|
 | **GPU PC** | The laptop with the 4 GB RTX card. It runs the model. |
-| **AI PC** | The PC with the RTX 5090. It runs a larger, better model (Part 4). |
+| **AI PC** | The PC with the RTX 5090, running Ubuntu. It runs a larger, better model (Part 4). |
 | **DEV PC** | The PC where you develop Lab Bee (`d:\Lab_Bee_React`). |
 | **SERVER** | srv560733 (62.72.59.80), the live Lab Bee. |
 
@@ -24,7 +24,7 @@ Related documents: [LOCAL_LLM_SERVER_GUIDE.md](LOCAL_LLM_SERVER_GUIDE.md) covers
 | 1. Set up the GPU PC (steps 1–7) | The model answers on the GPU PC itself | First |
 | 2. Connect the DEV PC (steps 8–10) | Dev Lab Bee uses the GPU PC over the office network | After part 1 works |
 | 3. Connect live Lab Bee (steps 11–15) | labbee.beanalytic.com uses the GPU PC through an SSH tunnel | Only when you are happy with part 2 |
-| 4. The RTX 5090 PC (steps 16–22) | Live Lab Bee uses a better model on the 5090, you can switch between the PCs, and test the whole enquiry flow | Any time; Parts 1 to 3 are not needed first |
+| 4. The RTX 5090 PC on Ubuntu (steps 16–24) | A better model on the 5090: first for dev, with a full test of the enquiry flow, then for the live site | Any time; Parts 1 to 3 are not needed first |
 
 ```
 Part 2:  Browser -> Dev Lab Bee (DEV PC) --office network--> GPU PC :8081 (llama-server)
@@ -523,7 +523,7 @@ Run the three checks on the SERVER again. After a sudden network drop, reconnect
 
 ## 14. Switch live Lab Bee to the GPU PC
 
-> If you use both PCs, use the `labbee-ai` command from [step 21](#21-choose-which-ai-live-lab-bee-uses) instead of steps 14 and 15.
+> If you use both PCs, use the `labbee-ai` command from [step 23](#23-choose-which-ai-live-lab-bee-uses) instead of steps 14 and 15.
 
 The live site needs the version of Lab Bee that has the Ask Lab Bee page. **On the SERVER**:
 
@@ -552,19 +552,24 @@ Then set `LOCAL_LLM_URL=http://127.0.0.1:8083` in `Backend/.env.development` and
 
 ---
 
-# Part 4: the RTX 5090 PC, for live Lab Bee
+# Part 4: the RTX 5090 PC (Ubuntu), first for dev, then for live Lab Bee
 
-The **AI PC** (RTX 5090) runs a much larger model than the laptop. It connects to live Lab Bee through the same kind of tunnel, on its own port. The laptop and the AI PC can both stay connected, and **one command on the SERVER chooses which one Lab Bee uses**.
+The **AI PC** (RTX 5090) runs **Ubuntu** and a much larger model than the laptop. You connect **dev** Lab Bee to it first and test everything there. When dev is right, you connect the live site.
 
 ```
-                              +-- 127.0.0.1:8084 ==SSH tunnel==> AI PC   (RTX 5090, Qwen3.8-27B or Qwen4)
-Browser -> Lab Bee (SERVER) --+-- 127.0.0.1:8082 ==SSH tunnel==> GPU PC  (4 GB laptop, Qwen3.5-4B)
-        `labbee-ai` chooses   +-- 127.0.0.1:8081 --------------> the SERVER's own small model
+Steps 16-19   set up the AI PC
+Steps 20-21   DEV:   Dev Lab Bee (DEV PC) -> 127.0.0.1:8083 ==SSH==> AI PC :8081
+
+Steps 22-24   LIVE:                             +-- 127.0.0.1:8084 ==SSH==> AI PC   (RTX 5090, Qwen3.8-27B or Qwen4)
+                      Lab Bee (SERVER) ---------+-- 127.0.0.1:8082 ==SSH==> GPU PC  (4 GB laptop, Qwen3.5-4B)
+                      `labbee-ai` chooses       +-- 127.0.0.1:8081 -------> the SERVER's own small model
 ```
 
-You don't need Parts 1 to 3 first. The laptop is optional: add it later with Parts 1 and 3.
+You don't need Parts 1 to 3 first. The laptop is optional.
 
-**Two models to choose from on the AI PC:**
+All commands **on the AI PC** go in a normal Ubuntu terminal, as your normal user, not as root. `sudo` is written where it is needed. The Windows version of this part is in git history: `git show 35b6697:LOCAL_LLM_LAPTOP_GUIDE.md`.
+
+**Two models to choose from:**
 
 | | **Qwen3.8-27B** (start with this) | **Qwen4-35B-A3B** (try second) |
 |---|---|---|
@@ -580,184 +585,302 @@ Both read 32,768 tokens at a time, twice the laptop, so long emails are cut far 
 
 ## 16. Prepare the AI PC
 
-**On the AI PC**, in PowerShell:
+**On the AI PC:**
 
-```powershell
+```bash
+lsb_release -d
 nvidia-smi
-Get-PSDrive C | Select-Object @{n='FreeGB';e={[math]::Round($_.Free/1GB)}}
-[math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory/1GB)
+df -h ~
+free -g
 ```
 
 | Check | Needed |
 |---|---|
+| Ubuntu version | **24.04 or newer**. The llama.cpp build does not start on 22.04 |
 | Memory shown by `nvidia-smi` | About `32000MiB`. If it shows about `24000MiB`, it is the laptop version of the 5090: use the smaller file in step 18 |
-| "CUDA Version" at the top right | **13.0 or higher**. If lower, install the newest driver from nvidia.com/drivers |
-| Free disk on C: (an NVMe SSD) | 40 GB for Qwen3.8 only, 80 GB for both models |
-| RAM | 32 GB or more |
+| "CUDA Version" at the top right of `nvidia-smi` | **13.0 or higher** |
+| Free disk (`Avail`) | 40 GB for Qwen3.8 only, 80 GB for both models |
+| RAM (`total`) | 32 GB or more |
 
-Then do [step 2](#2-keep-it-awake-administrator) (keep it awake, disk encryption, strong password) on this PC too. The lid command does nothing on a desktop.
+**If `nvidia-smi` is missing or the CUDA version is too low**, install the recommended driver and restart:
+
+```bash
+sudo apt update
+ubuntu-drivers devices          # the 5090 needs a driver whose name ends in "-open"
+sudo ubuntu-drivers install
+sudo reboot
+```
+
+If it asks for a Secure Boot password, choose one. After the restart a blue screen appears: choose **Enroll MOK**, then **Continue**, and enter that password. If you skip it, the driver does not load.
+
+You don't need to install the CUDA toolkit.
+
+**Keep it awake.** This turns off sleep for the whole PC:
+
+```bash
+sudo systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target
+```
+
+Because Windows is on this PC too: after a restart it must start **Ubuntu** by itself, otherwise the AI stays off. Restart once without touching the keyboard to check. Customer text passes through this PC, so use a strong password.
 
 ## 17. Download llama.cpp for the 5090
 
-The 5090 uses the **CUDA 13.5** files, not the laptop's 12.4 files. This is stable release v1.2.0 (build b13368, 16 Dec 2026), about 660 MB.
+Stable release v1.2.0 (build b13368, 16 Dec 2026), Ubuntu with CUDA 13.5. Two files, about 670 MB.
 
-```powershell
-New-Item -ItemType Directory -Force C:\llm\bin, C:\llm\models, C:\llm\logs, C:\llm\download | Out-Null
-cd C:\llm\download
+```bash
+mkdir -p ~/llm/bin ~/llm/models ~/llm/download
+cd ~/llm/download
+curl -fL -O https://github.com/ggml-org/llama.cpp/releases/download/b13368/llama-b13368-bin-ubuntu-cuda-13.5-x64.tar.gz
+curl -fL -O https://github.com/ggml-org/llama.cpp/releases/download/b13368/cudart-llama-b13368-bin-ubuntu-cuda-13.5-x64.tar.gz
 
-curl.exe -L -O https://github.com/ggml-org/llama.cpp/releases/download/b13368/llama-b13368-bin-win-cuda-13.5-x64.zip
-curl.exe -L -O https://github.com/ggml-org/llama.cpp/releases/download/b13368/cudart-llama-bin-win-cuda-13.5-x64.zip
-Get-FileHash *.zip | Format-List Path, Hash
+sha256sum -c <<'EOF'
+5e02a5c20816617e12a1a80bccb28adb796effd60a277280bedece458d7f3ebd  llama-b13368-bin-ubuntu-cuda-13.5-x64.tar.gz
+23b3f4a151e762dc15690450a4504b6d0e32cce441a6b6fbe9ae9c5cb3cb875d  cudart-llama-b13368-bin-ubuntu-cuda-13.5-x64.tar.gz
+EOF
 ```
 
-| File | SHA-256 (must match) |
-|---|---|
-| `llama-b13368-bin-win-cuda-13.5-x64.zip` | `587ec596e095bfdfa796197e47a8cd7116e580bf654d853f46fa5dd6e4efe70e` |
-| `cudart-llama-bin-win-cuda-13.5-x64.zip` | `c2bf4cc202bfbaaa7a0b75f5082457c3811326947bb216059b72839d844e9cba` |
+Both must say `OK`. **If one says FAILED, stop** and download it again. Then unpack both into the same folder:
 
-```powershell
-Expand-Archive llama-b13368-bin-win-cuda-13.5-x64.zip C:\llm\bin -Force
-Expand-Archive cudart-llama-bin-win-cuda-13.5-x64.zip C:\llm\bin -Force
-C:\llm\bin\llama-server.exe --version          # build 13368
-C:\llm\bin\llama-server.exe --list-devices     # must show CUDA0 with the RTX 5090
+```bash
+for f in *.tar.gz; do tar xzf "$f" -C ~/llm/bin --strip-components=1; done
+~/llm/bin/llama-server --version           # build 13368
+~/llm/bin/llama-server --list-devices      # must show CUDA0 with the RTX 5090
 ```
+
+If `--list-devices` shows no CUDA0, fix that first (see [Troubleshooting](#troubleshooting)).
 
 ## 18. Download the models
 
 **Qwen3.8-27B** (22 GB):
 
-```powershell
-cd C:\llm\models
-curl.exe -L -C - -O https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/main/Qwen3.8-27B-UD-Q6_K.gguf
-(Get-FileHash Qwen3.8-27B-UD-Q6_K.gguf).Hash   # 6cac55f876015d6d4b94b1656d23f79f424ac9b583652aedf0633dba116576a8
+```bash
+cd ~/llm/models
+curl -fL -C - -O https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/main/Qwen3.8-27B-UD-Q6_K.gguf
+echo "6cac55f876015d6d4b94b1656d23f79f424ac9b583652aedf0633dba116576a8  Qwen3.8-27B-UD-Q6_K.gguf" | sha256sum -c
 ```
 
 **Qwen4-35B-A3B** (36 GB, two files; can wait until later):
 
-```powershell
-cd C:\llm\models
-$u = 'https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-Q4_K_XL'
-curl.exe -L -C - -O "$u/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf"
-curl.exe -L -C - -O "$u/Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf"
-Get-FileHash Qwen4*.gguf | Format-List Path, Hash
-#   00001:  df7f699db92f4950ec820c89925eb40d912ea6a4c3f0388610b37ffe8a9421e6
-#   00002:  419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4
+```bash
+cd ~/llm/models
+u=https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-Q4_K_XL
+curl -fL -C - -O $u/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf
+curl -fL -C - -O $u/Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf
+sha256sum -c <<'EOF'
+df7f699db92f4950ec820c89925eb40d912ea6a4c3f0388610b37ffe8a9421e6  Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf
+419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4  Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf
+EOF
 ```
 
-If a download breaks off, run the same line again: it continues where it stopped.
+If a download breaks off, run the same `curl` line again: it continues where it stopped.
 
 **Only for a 24 GB laptop 5090:** download `Qwen3.8-27B-UD-Q4_K_XL.gguf` instead (same address, hash `2a5f3565f39cf885103da591182c1266da64745737b42b452fd3e675369f1211`), put that name in the script in step 19, and leave Qwen4 out.
 
-## 19. Create the start and switch scripts
+## 19. Create the scripts and start the model
 
-Paste the whole block. It creates two small scripts and picks Qwen3.8:
+**a. The two scripts.** Paste the whole block. It creates a start script and a switch script, and picks Qwen3.8:
 
-```powershell
-@'
-# Lab Bee AI PC: runs the model named in C:\llm\model.txt, and starts it again if it stops
-$dir = 'C:\llm'
-$log = "$dir\logs\llm.log"
+```bash
+cat > ~/llm/start-llm.sh <<'EOF'
+#!/usr/bin/env bash
+# Lab Bee AI PC: runs the model named in model.txt (qwen3.8 or qwen4)
+dir="$(cd "$(dirname "$0")" && pwd)"
+until nvidia-smi >/dev/null 2>&1; do echo "waiting for the graphics driver"; sleep 5; done
 
-$models = @{
-  'qwen3.8' = @('-m', "$dir\models\Qwen3.8-27B-UD-Q6_K.gguf", '--alias', 'Qwen3.8-27B', '-fa', 'on')
-  'qwen4'   = @('-m', "$dir\models\Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf", '--alias', 'Qwen4-35B-A3B', '-fa', 'off',
-                '-fit', 'off', '-ngl', '99', '--load-mode', 'mmap', '--lazy-mode', 'on', '-ot', 'per_layer_token_embd=CPU')
-}
-$common = @(
-  '--host', '127.0.0.1', '--port', '8081',
-  '-c', '32768', '--parallel', '1',
-  '--jinja', '--reasoning', 'off',
-  '--cache-ram', '4096',
-  '--no-ui', '--no-slots', '--offline', '--cors-origins', 'localhost',
-  '--log-file', $log
-)
+case "$(tr -d '[:space:]' < "$dir/model.txt")" in
+  qwen4)
+    model=(-m "$dir/models/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf" --alias Qwen4-35B-A3B -fa off
+           -fit off -ngl 99 --load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU) ;;
+  *)
+    model=(-m "$dir/models/Qwen3.8-27B-UD-Q6_K.gguf" --alias Qwen3.8-27B -fa on) ;;
+esac
 
-while ($true) {
-  $name = (Get-Content "$dir\model.txt" -TotalCount 1).Trim()
-  if (-not $models.ContainsKey($name)) { $name = 'qwen3.8' }
-  $options = $models[$name] + $common
-  if (Test-Path $log) { Move-Item $log "$dir\logs\llm.previous.log" -Force }
-  & "$dir\bin\llama-server.exe" @options
-  Start-Sleep -Seconds 5
-}
-'@ | Set-Content C:\llm\start-llm.ps1 -Encoding utf8
+exec "$dir/bin/llama-server" "${model[@]}" \
+  --host 127.0.0.1 --port 8081 \
+  -c 32768 --parallel 1 \
+  --jinja --reasoning off \
+  --cache-ram 4096 --sleep-idle-seconds 300 \
+  --no-ui --no-slots --offline --cors-origins localhost
+EOF
 
-@'
-# Switch the model:  use-model.ps1 qwen3.8   or   use-model.ps1 qwen4
-param([Parameter(Mandatory)][ValidateSet('qwen3.8', 'qwen4')][string]$Name)
-Set-Content C:\llm\model.txt $Name -Encoding ascii
-Get-Process llama-server -ErrorAction SilentlyContinue | Stop-Process -Force
-Write-Host "Loading $Name ..."
-Start-Sleep -Seconds 8
-for ($i = 0; $i -lt 60; $i++) {
-  try {
-    $null = Invoke-RestMethod http://127.0.0.1:8081/health -TimeoutSec 3
-    Write-Host "Ready: $((Invoke-RestMethod http://127.0.0.1:8081/v1/models).data[0].id)"
-    exit 0
-  } catch { Start-Sleep -Seconds 3 }
-}
-Write-Host 'Not ready after 3 minutes. Look at C:\llm\logs\llm.log'
+cat > ~/llm/use-model.sh <<'EOF'
+#!/usr/bin/env bash
+# Switch the model:  use-model.sh qwen3.8   or   use-model.sh qwen4
+case "${1:-}" in
+  qwen3.8) want=Qwen3.8-27B ;;
+  qwen4) want=Qwen4-35B-A3B ;;
+  *) echo "Use: use-model.sh qwen3.8 | qwen4"; exit 1 ;;
+esac
+echo "$1" > "$(dirname "$0")/model.txt"
+pkill -x llama-server          # the service starts it again with the new model
+echo "Loading $want ..."
+for _ in $(seq 60); do
+  sleep 3
+  if curl -fs -m 3 http://127.0.0.1:8081/health >/dev/null &&
+     curl -fs -m 3 http://127.0.0.1:8081/v1/models | grep -q "$want"; then echo "Ready: $want"; exit 0; fi
+done
+echo "Not ready after 3 minutes. Look at: journalctl -u labbee-llm -n 40"
 exit 1
-'@ | Set-Content C:\llm\use-model.ps1 -Encoding utf8
+EOF
 
-Set-Content C:\llm\model.txt 'qwen3.8' -Encoding ascii
+chmod +x ~/llm/start-llm.sh ~/llm/use-model.sh
+echo qwen3.8 > ~/llm/model.txt
 ```
 
-Run it, and leave the window open:
+**b. The service.** It starts the model when the PC starts, even before anyone logs in, and starts it again if it stops:
 
-```powershell
-powershell -ExecutionPolicy Bypass -File C:\llm\start-llm.ps1
+```bash
+sudo tee /etc/systemd/system/labbee-llm.service >/dev/null <<EOF
+[Unit]
+Description=Lab Bee local AI model
+StartLimitIntervalSec=0
+
+[Service]
+User=$USER
+ExecStart=$HOME/llm/start-llm.sh
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+sudo systemctl daemon-reload
+sudo systemctl enable --now labbee-llm
 ```
 
-When it says `server is listening`, test it in a **second** window:
+**c. Test it.** Loading can take a minute or more. If the first line is still waiting after 5 minutes, press Ctrl+C and look at the log (`journalctl -u labbee-llm -n 40`):
 
-```powershell
-curl.exe -s http://127.0.0.1:8081/health                                                  # {"status":"ok"}
-(Invoke-RestMethod http://127.0.0.1:8081/props).default_generation_settings.n_ctx         # 32768
-$body = @{ messages = @(@{ role='user'; content='What is a damp heat test for electronic equipment? Answer in 5 sentences.' }); max_tokens = 300 } | ConvertTo-Json -Depth 5
-$r = Invoke-RestMethod http://127.0.0.1:8081/v1/chat/completions -Method Post -ContentType 'application/json' -Body $body
-$r.choices[0].message.content
-$r.timings | Select-Object prompt_per_second, predicted_per_second
-nvidia-smi
+```bash
+until curl -fs http://127.0.0.1:8081/health; do sleep 3; done; echo      # waits, then {"status":"ok"}
+curl -s http://127.0.0.1:8081/props | grep -o '"n_ctx":[0-9]*' | head -1     # 32768
+curl -s http://127.0.0.1:8081/v1/chat/completions -H 'Content-Type: application/json' \
+  -d '{"messages":[{"role":"user","content":"What is a damp heat test for electronic equipment? Answer in 5 sentences."}],"max_tokens":300}' | python3 -c '
+import json,sys; r=json.load(sys.stdin)
+print(r["choices"][0]["message"]["content"]); print(round(r["timings"]["predicted_per_second"]), "tokens per second")'
+nvidia-smi                                                    # llama-server must be listed
 ```
 
 Write your numbers here:
 
 | Measure | Qwen3.8-27B | Qwen4-35B-A3B |
 |---|---|---|
-| Writing, `predicted_per_second` | | |
+| Writing, tokens per second | | |
 | Video memory used | | |
 
-If Qwen3.8 writes slower than about 25 tokens/s, part of it is probably outside the video memory: close games and other programs that use the GPU.
+If Qwen3.8 writes slower than about 25 tokens/s, part of it is probably outside the video memory: close games and other programs that use the GPU, then restart the service.
 
-Then press Ctrl+C and make it start by itself at login, with the commands in [step 7](#7-start-it-automatically). The Start, Stop, Health and Log commands there work on this PC too.
+**Commands you will use later (on the AI PC):**
 
-**To switch the model** at any time (on the AI PC):
+| What | Command |
+|---|---|
+| Switch the model | `~/llm/use-model.sh qwen4` or `~/llm/use-model.sh qwen3.8` |
+| Status | `systemctl status labbee-llm` |
+| Stop / start / restart | `sudo systemctl stop labbee-llm` (or `start`, `restart`) |
+| Log | `journalctl -u labbee-llm -n 40` |
+| GPU use and temperature | `nvidia-smi` |
 
-```powershell
-powershell -ExecutionPolicy Bypass -File C:\llm\use-model.ps1 qwen4
-powershell -ExecutionPolicy Bypass -File C:\llm\use-model.ps1 qwen3.8
+Lab Bee uses a new model from the next email. An email being read at that moment fails and is tried again.
+
+**Using the same PC for other work (Ollama, R&D).** `--sleep-idle-seconds 300` unloads the model after 5 minutes without work, which frees almost all of the video memory. The next email or question loads it again by itself, so that one takes longer to start. Lab Bee keeps showing Online while it sleeps. Ollama also unloads its models after 5 minutes by default, so both can stay installed and running.
+
+They can't both hold a large model at the same moment. If an email arrives while Ollama is using most of the card, the reading is slow or fails and is tried again. For heavy R&D, stop Lab Bee's model first; emails wait and none are lost:
+
+```bash
+sudo systemctl stop labbee-llm        # before heavy R&D
+ollama stop <model>                   # afterwards: free the card
+sudo systemctl start labbee-llm
 ```
 
-Lab Bee uses the new model from the next email. An email being read at that moment fails and is tried again.
+## 20. Connect dev Lab Bee
 
-## 20. Connect the AI PC to the SERVER
+The DEV PC reaches the model through SSH over the office network. The model itself stays closed to the network, and the text is encrypted.
 
-**a. On the AI PC**, make its own key (in the Windows account that stays logged in, not as Administrator):
+**a. On the AI PC**, install the SSH server and note the user name and address:
 
-```powershell
-New-Item -ItemType Directory -Force "$env:USERPROFILE\.ssh" | Out-Null
-ssh-keygen -t ed25519 -f "$env:USERPROFILE\.ssh\labbee_tunnel" -C "labbee-ai-pc"
-#   press Enter twice (no passphrase)
-Get-Content "$env:USERPROFILE\.ssh\labbee_tunnel.pub"
+```bash
+sudo apt install -y openssh-server
+sudo systemctl enable --now ssh
+whoami
+hostname -I          # the one starting with 192.168.
 ```
 
-**b. On the SERVER**, do [step 12](#12-create-a-tunnel-only-user-on-the-server) with this key, on the line for port **8084**. If you did step 12 before, only add the key line and check that the `PermitListen` line has both ports.
+If `sudo ufw status` says `active`, let the DEV PC in: `sudo ufw allow from 192.168.0.120 to any port 22 proto tcp` (use the DEV PC's current address).
 
-**c. On the AI PC**, connect once by hand:
+**b. On the DEV PC**, in PowerShell, open the connection with that user name and address, and **keep the window open** while you work:
 
 ```powershell
-ssh -N -T -i "$env:USERPROFILE\.ssh\labbee_tunnel" -o IdentitiesOnly=yes -o ExitOnForwardFailure=yes -R 127.0.0.1:8084:127.0.0.1:8081 llmtunnel@62.72.59.80
+ssh -N -L 8083:127.0.0.1:8081 -o ServerAliveInterval=30 <user>@<AI-PC-address>
+```
+
+The first time it asks about the fingerprint; type `yes` if it matches the one shown on the AI PC by `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`. Enter the Ubuntu password. The window then stays silent: that means it is connected. In a second window:
+
+```powershell
+curl.exe -s http://127.0.0.1:8083/health             # {"status":"ok"}
+```
+
+**c.** In `Backend/.env.development`, change the line to:
+
+```
+LOCAL_LLM_URL=http://127.0.0.1:8083
+```
+
+Restart the backend (Ctrl+C, then `npm run dev`). **Ask Lab Bee** must show **Online · Qwen3.8-27B**.
+
+To go back to the laptop, put its old address back in that line and restart.
+
+## 21. Test on dev
+
+**Before you start.** Dev reads the real sales@ mailbox, and can really send if `MAILBOX_SEND_ALLOWED=true` is in `Backend/.env.development`. You need that line for the thank-you test, so set the safety first:
+
+1. Open **Enquiry Automation > Thank-you email**. Put your own test addresses in the **test list** and Save.
+2. Only then choose **Ask before sending** and Save. **Never choose Send automatically on dev.** With an empty test list, real customers would get mails from your dev PC.
+3. **Email reading** is on. Real customer emails are read into the dev database too; nothing is sent to them.
+
+**Quick check of the AI:** open **Ask Lab Bee** and ask two or three questions you know the answers to.
+
+**The full test.** Open `/rfq_inbox` and `/enquiry_automation` by address, as the Enquiries menu is still hidden. Send these to sales@ (in To), **from an outside address such as Gmail**: mail from beanalytic.com is staff mail and never gets a thank-you. A sender gets one thank-you in 24 hours, so use a **different address** for each of tests 1 to 3:
+
+| # | Send | Expect in Lab Bee |
+|---|---|---|
+| 1 | A vibration and thermal enquiry with standard, levels, duration and sample size | New enquiry, tests filled in correctly. Thank-you **Waiting**, with brochures if this address never wrote before |
+| 2 | "Please quote for EMI/EMC testing", nothing else | New enquiry, with the missing details listed. Thank-you Waiting |
+| 3 | An enquiry that mentions "for a BEL project" | Confidential: the AI does not read it until you click **Send to AI**. Thank-you Waiting |
+| 4 | An enquiry with the test list in a PDF or Excel file | Tests taken from the file. No second thank-you if the address was used before |
+| 5 | A reply in the thread of test 1 with an extra test | Added to the same enquiry, no new thank-you |
+| 6 | A newsletter or a sales offer | No enquiry |
+| 7 | From your beanalytic.com address, to sales@ only: forward a customer's request, or write "XYZ Ltd need vibration testing, please quote" | New enquiry for that customer, no thank-you |
+
+Then, for test 1: click **Send** in the Thank-you list and check the mail (same thread, from sales@, brochures open). Take the enquiry through all the steps: feasibility, reply, quotation. Look at **Leads & Follow-ups** too: the enquiries must be listed there.
+
+**Compare the two models:** repeat tests 1 and 4 after `~/llm/use-model.sh qwen4`, and note for each: were all tests found, were the values right, was anything invented, and the seconds taken. Keep the one that makes fewer mistakes; speed matters less, because no one waits for it.
+
+**Dev is done when** all seven tests are right and you have chosen the model.
+
+**Before going live, on dev:**
+1. Set the thank-you mode to **Off**, and switch **Email reading** off.
+2. Remove `MAILBOX_SEND_ALLOWED` from `Backend/.env.development` and restart. Only the live server may send.
+
+## 22. Deploy, and connect the AI PC to the SERVER
+
+**a. Deploy** the current `main` (at lunch or after hours): on the SERVER, in `~/Lab_Bee_React`, run `./deploy.sh`.
+
+**b. On the AI PC**, make a key for the tunnel:
+
+```bash
+mkdir -p ~/.ssh && chmod 700 ~/.ssh
+ssh-keygen -t ed25519 -N "" -f ~/.ssh/labbee_tunnel -C "labbee-ai-pc"
+cat ~/.ssh/labbee_tunnel.pub
+```
+
+Copy the line it prints. Never copy or send the file without `.pub`.
+
+**c. On the SERVER**, do [step 12](#12-create-a-tunnel-only-user-on-the-server) with this key, on the line for port **8084**. If you did step 12 before, only add the key line and check that the `PermitListen` line has both ports.
+
+**d. On the AI PC**, connect once by hand:
+
+```bash
+ssh -N -T -i ~/.ssh/labbee_tunnel -o IdentitiesOnly=yes -o ExitOnForwardFailure=yes -R 127.0.0.1:8084:127.0.0.1:8081 llmtunnel@62.72.59.80
 ```
 
 The first time, type `yes` **only** if the fingerprint is `SHA256:n1TxLYZtO/zmGXMo3LZXmAIsP7gMt3fbmvBPkm5CrQg`. A silent window means the tunnel is open. Check **on the SERVER**:
@@ -767,24 +890,31 @@ curl -s http://127.0.0.1:8084/health; echo        # {"status":"ok"}
 ss -ltn | grep 8084                               # 127.0.0.1:8084, never 0.0.0.0:8084
 ```
 
-**d. Make it permanent.** Press Ctrl+C on the AI PC, then:
+**e. Make it permanent.** Press Ctrl+C on the AI PC, then:
 
-```powershell
-@'
-# Lab Bee: keeps the SSH tunnel to the server open (AI PC, port 8084)
-while ($true) {
-  ssh -N -T -i "$env:USERPROFILE\.ssh\labbee_tunnel" -o IdentitiesOnly=yes -o BatchMode=yes `
-    -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes `
-    -o ServerAliveInterval=30 -o ServerAliveCountMax=3 `
-    -R 127.0.0.1:8084:127.0.0.1:8081 llmtunnel@62.72.59.80
-  Start-Sleep -Seconds 15
-}
-'@ | Set-Content C:\llm\start-tunnel.ps1 -Encoding utf8
+```bash
+sudo tee /etc/systemd/system/labbee-tunnel.service >/dev/null <<EOF
+[Unit]
+Description=Lab Bee SSH tunnel to the server (port 8084)
+StartLimitIntervalSec=0
+
+[Service]
+User=$USER
+ExecStart=/usr/bin/ssh -N -T -i $HOME/.ssh/labbee_tunnel -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -R 127.0.0.1:8084:127.0.0.1:8081 llmtunnel@62.72.59.80
+Restart=always
+RestartSec=15
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+sudo systemctl daemon-reload
+sudo systemctl enable --now labbee-tunnel
 ```
 
-Start it at login with the "Start it at login" block in [step 13](#13-open-the-tunnel-from-the-gpu-pc), and run the two checks on the SERVER again.
+Run the two checks on the SERVER again. Then restart the AI PC and, without logging in, wait two minutes and check once more: both services must start by themselves.
 
-## 21. Choose which AI live Lab Bee uses
+## 23. Choose which AI live Lab Bee uses
 
 **On the SERVER**, create the command `labbee-ai` once:
 
@@ -834,37 +964,19 @@ Then:
 
 It refuses to switch to an AI that is offline. Switching restarts Lab Bee, which takes a few seconds. Lab Bee does **not** switch by itself: if the chosen PC goes off, emails wait and are read when it is back.
 
-**From the DEV PC**, to use the AI PC with dev Lab Bee: `ssh -L 8083:127.0.0.1:8084 root@62.72.59.80`, and `LOCAL_LLM_URL=http://127.0.0.1:8083` in `Backend/.env.development`.
-
-## 22. Test the whole enquiry flow on the live site
+## 24. Test on the live site, and start the pilot
 
 **Before you start**
 
-1. The new code (thank-you email, Enquiry Automation page) is merged and deployed.
+1. Dev is switched off as at the end of [step 21](#21-test-on-dev): thank-you Off, email reading off, no `MAILBOX_SEND_ALLOWED`. Otherwise both create enquiries from the same mails.
 2. On the SERVER, `Backend/.env.production` contains `AI_PROVIDER=local` and `MAILBOX_SEND_ALLOWED=true`. Then run `labbee-ai pc`, which also restarts Lab Bee.
-3. On **dev**, switch email reading **off** (Enquiry Automation > Email reading). Dev reads the same mailbox, so it would create its own copies and share the AI PC.
-4. On **live**, open Enquiry Automation as Administration:
-   - **Thank-you email:** write the text, add the brochures, put your test Gmail addresses in the **test list**, choose **Ask before sending**, Save. Click **Send a test to me**.
+3. On **live**, open Enquiry Automation as Administration. Live has its own database, so enter everything again:
+   - **Thank-you email:** write the text, add the brochures, put your test addresses in the **test list**, choose **Ask before sending**, Save. Click **Send a test**.
    - **Email reading:** switch it on.
 
 **Know this:** the test list limits only the thank-you. With reading on, **real customer emails are read too**, become enquiries on live, and notify the teams. Tell the teams first.
 
-The Enquiries menu is still hidden, so open the pages by address: `/rfq_inbox` and `/enquiry_automation`.
-
-**Send these to sales@** (in To). A sender gets one thank-you in 24 hours, so use a **different address** for each of tests 1 to 3:
-
-| # | Send | Expect in Lab Bee |
-|---|---|---|
-| 1 | A vibration and thermal enquiry with standard, levels, duration and sample size | New enquiry, tests filled in correctly. Thank-you **Waiting**, with brochures if this address never wrote before |
-| 2 | "Please quote for EMI/EMC testing", nothing else | New enquiry, with the missing details listed. Thank-you Waiting |
-| 3 | An enquiry that mentions "for a BEL project" | Confidential: the AI does not read it until you click **Send to AI**. Thank-you Waiting |
-| 4 | An enquiry with the test list in a PDF or Excel file | Tests taken from the file. No second thank-you if the address was used before |
-| 5 | A reply in the thread of test 1 with an extra test | Added to the same enquiry, no new thank-you |
-| 6 | A newsletter or a sales offer | No enquiry |
-
-Then, for test 1: click **Send** in the Thank-you list and check the mail in Gmail (same thread, from sales@, brochures open). Take the enquiry through all the steps: feasibility, reply, quotation.
-
-**Compare the two models:** repeat tests 1 and 4 after `use-model.ps1 qwen4`, and note for each: were all tests found, were the values right, was anything invented, and the seconds taken. Keep the one that makes fewer mistakes; speed matters less, because no one waits for it.
+Repeat tests 1, 3 and 5 of [step 21](#21-test-on-dev) on live, and click **Send** for test 1. If dev was right, this is enough. An address that got a thank-you from dev is no longer a new customer, so expect no brochures for it.
 
 **When you finish:** mark the test enquiries as closed, and empty the test list to begin the pilot (`QUOTATION_AUTOMATION_PLAN.md` 4.11).
 
@@ -918,9 +1030,13 @@ No customer text goes to Claude any more. The setting is `AI_PROVIDER` in the ba
 | Comparison: "answer was cut off at ... tokens" or "did not return valid JSON" | The answer may use all the room the email leaves in the context, so either the enquiry is very large or the model rambled. Run it once more. If it happens again, mark that email Wrong, with a note. |
 | Tunnel: `remote port forwarding failed` | The old connection is still held on the SERVER. Wait two minutes. If it stays, run `ss -ltnp \| grep 8082` on the SERVER. |
 | Tunnel: `Permission denied (publickey)` | The key line in `authorized_keys` is incomplete or split over two lines, or the owner and permissions from step 12 are wrong. |
-| AI PC: Qwen4 stops with `illegal memory access` | A known llama.cpp bug. Check that its line in `start-llm.ps1` has `'-fa', 'off'`; otherwise switch to `qwen3.8`. |
-| AI PC: `out of memory` when loading | Something else uses the card (`nvidia-smi`), or it is the 24 GB version (step 18). For Qwen4, change `'-c', '32768'` to `'16384'`. |
-| `labbee-ai pc` says offline | On the AI PC: health check, then the task `LabBee Tunnel`. Then run `labbee-ai status` again. |
+| AI PC: Qwen4 stops with `illegal memory access` | A known llama.cpp bug. Check that its line in `start-llm.sh` has `-fa off`; otherwise switch to `qwen3.8`. |
+| AI PC: `out of memory` when loading | Something else uses the card (`nvidia-smi`), or it is the 24 GB version (step 18). For Qwen4, change `-c 32768` to `-c 16384` in `start-llm.sh`. |
+| AI PC: `GLIBC_2.38 not found` | Ubuntu is older than 24.04. Upgrade Ubuntu. |
+| AI PC: `--list-devices` shows no CUDA0 | `nvidia-smi` must work first (step 16; with Secure Boot, the Enroll MOK screen). Then check that `ls ~/llm/bin/libcudart.so.13` finds the file; if not, unpack both files again (step 17). |
+| AI PC: the service fails with `status=203/EXEC` or `217/USER` | It was created as root or by another user. Create it again (step 19b) as your normal user. |
+| Dev shows **Offline** with the AI PC | The `ssh -L` window (step 20) was closed or dropped. Open it again. |
+| `labbee-ai pc` says offline | On the AI PC: `systemctl status labbee-llm labbee-tunnel`. Then run `labbee-ai status` again. |
 | Tunnel: `Host key verification failed` | Connect once by hand (step 13) from the same Windows account. If it says the key has *changed*, stop and check the fingerprint first. |
 
 Delete every firewall rule for llama-server (Administrator):
@@ -958,7 +1074,16 @@ Remove-Item "$env:USERPROFILE\.ssh\labbee_tunnel*"
 
 Restart the GPU PC afterwards, so that no tunnel is left open.
 
-**SERVER** (only if you did Part 3; do step 15 first):
+**AI PC** (Ubuntu):
+
+```bash
+sudo systemctl disable --now labbee-tunnel labbee-llm
+sudo rm -f /etc/systemd/system/labbee-tunnel.service /etc/systemd/system/labbee-llm.service
+sudo systemctl daemon-reload
+rm -rf ~/llm ~/.ssh/labbee_tunnel ~/.ssh/labbee_tunnel.pub
+```
+
+**SERVER** (only if you did Part 3 or step 22; first run `labbee-ai server`, or do step 15):
 
 ```bash
 rm /etc/ssh/sshd_config.d/60-llmtunnel.conf && sshd -t && systemctl reload ssh
@@ -995,7 +1120,9 @@ If the GPU PC is ever lost or stolen, run the SERVER commands straight away. The
 
 | Tested | Result |
 |---|---|
-| The two scripts of step 19, with the CPU version of the same release (b13368) and a small stand-in model | Start, switching both ways, the 32,768 context and Lab Bee's JSON question all work |
+| Steps 17 and 19 on Ubuntu (in WSL): the real CUDA 13.5 download, both scripts and the service, with a small stand-in model on the processor | Hashes right; start, chat, switching both ways, the 32,768 context and restart after a crash all work; the service is set to start with the PC; prompts are not in the log |
+| `--sleep-idle-seconds` (same release, processor, small model) | Unloads when idle, although Lab Bee's status checks go on; wakes by itself for a token count and a JSON question |
+| The tunnel service of step 22 | Created and valid; not connected to the SERVER |
 | Step 12 settings and keys, on a real SSH server | Each key opens only its own port; every other port and any command are refused |
 | `labbee-ai`, with stand-ins for the AI and pm2 | Works, and changes nothing when the chosen AI is offline |
-| **Not tested** | The RTX 5090 itself (speed, video memory), the two real models with Lab Bee, and the tunnel to the live SERVER |
+| **Not tested** | The RTX 5090 itself (driver, speed, video memory), the two real models with Lab Bee, the SSH connection from the DEV PC (step 20), and the tunnel to the live SERVER |

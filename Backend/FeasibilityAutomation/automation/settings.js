@@ -42,6 +42,8 @@ const FIELDS = {
   internal_domains: { kind: "list", def: () => process.env.INTERNAL_DOMAINS || "beanalytic.com" },
   restricted_domains: { kind: "list", def: () => process.env.RESTRICTED_DOMAINS || "" },
   restricted_keywords: { kind: "list", def: () => process.env.RESTRICTED_KEYWORDS || "" },
+  // Confidential mails: the lab's own AI reads them without a click (never Claude)
+  confidential_auto_ai: { kind: "bool", def: () => false },
 
   // Thank-you email to every new enquiry
   thank_you_mode: { kind: "mode", values: ["off", "approve", "auto"], def: () => "off" },
@@ -169,6 +171,20 @@ const clean = (key, value) => {
   }
 };
 
+// The words in braces that the thank-you text may use (filled in by thankYou.js renderText)
+const PLACEHOLDERS = ["{name}", "{subject}", "{brochure}"];
+
+//Words in braces that would reach the customer as they are, e.g. "{Anil}".
+const unknownPlaceholders = (text, allowed = PLACEHOLDERS) =>
+  [...new Set(String(text || "").match(/\{[^{}\n]*\}/g) || [])].filter((p) => !allowed.includes(p));
+
+const checkPlaceholders = (s) => {
+  const inText = unknownPlaceholders(s.thank_you_text);
+  if (inText.length) throw fail(400, `The thank-you text contains ${inText.join(", ")}, which every customer would see as written. Use {name} for the customer's name, {subject} for their subject and {brochure} for the brochure paragraph`);
+  const inBrochure = unknownPlaceholders(s.brochure_text, []);
+  if (inBrochure.length) throw fail(400, `The paragraph for new customers contains ${inBrochure.join(", ")}: words in braces are not filled in there`);
+};
+
 //Save the given settings (only known, editable keys). Returns all settings.
 const save = async (patch, userId) => {
   await ensureTables();
@@ -179,6 +195,7 @@ const save = async (patch, userId) => {
     changes[key] = clean(key, value);
   }
   if (changes.thank_you_text !== undefined && !changes.thank_you_text.trim()) throw fail(400, "The thank-you text can't be empty");
+  if (changes.thank_you_text !== undefined || changes.brochure_text !== undefined) checkPlaceholders({ thank_you_text: "", brochure_text: "", ...changes });
   if (changes.internal_domains !== undefined && !changes.internal_domains) throw fail(400, "Enter at least one staff email domain");
   // Switching the thank-you on: only mails received from now on get one
   if (changes.thank_you_mode && changes.thank_you_mode !== "off" && before.thank_you_mode === "off") {
@@ -204,6 +221,7 @@ module.exports = {
   save,
   listOf,
   sendAllowed,
+  checkPlaceholders,
   DEFAULT_THANK_YOU_TEXT,
   DEFAULT_BROCHURE_TEXT,
 };

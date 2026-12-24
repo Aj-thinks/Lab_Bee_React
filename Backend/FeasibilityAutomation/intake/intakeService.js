@@ -145,21 +145,41 @@ const runIntakeOnce = async ({ since, top = 100, dryRun = false, onMail = () => 
       return await processMessage(graphId, { dryRun });
     } catch (err) {
       // e.g. mail deleted or moved before we read it, Graph or DB outage
-      return { status: "failed", decision: "-", subject, error: err.message };
+      return { status: "failed", decision: "-", subject, error: err.message, notFound: err.status === 404 };
     }
+  };
+
+  // Retry a stored mail. Moved to another folder: read it there. Deleted: stop trying,
+  // otherwise it would take a place in every run.
+  const retry = async (f) => {
+    const r = await run(f.graph_message_id, f.subject);
+    if (!r.notFound) return r;
+    let id;
+    try {
+      id = await graph.findByInternetId(f.internet_message_id);
+    } catch {
+      return r; // the mailbox can't be searched now: next time
+    }
+    if (id) return run(id, f.subject);
+    await query("UPDATE inbound_emails SET attempts = ?, error = ? WHERE id = ?", [
+      MAX_ATTEMPTS,
+      "The email is no longer in the mailbox (deleted before it was read)",
+      f.id,
+    ]);
+    return r;
   };
 
   for (const m of messages) record(await run(m.id, m.subject));
 
   if (!dryRun) {
     const failed = await query(
-      `SELECT graph_message_id, subject FROM inbound_emails
+      `SELECT id, graph_message_id, internet_message_id, subject FROM inbound_emails
        WHERE decision = 'error' AND attempts < ? AND updated_at < NOW() - INTERVAL 10 MINUTE
        ORDER BY id LIMIT 10`,
       [MAX_ATTEMPTS],
     );
     for (const f of failed) {
-      const r = await run(f.graph_message_id, f.subject);
+      const r = await retry(f);
       record({ ...r, retried: true });
       if (r.offline) break; // the others would fail the same way
     }

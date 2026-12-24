@@ -1,4 +1,9 @@
-// Decides which emails must NEVER be sent to the AI (staff-only handling).
+// Decides which emails are confidential: they wait until staff click "Send to AI".
+//
+// Administration can let the lab's own AI read them without the click (setting
+// "confidential_auto_ai" on the Enquiry Automation page, off by default). They still
+// count as confidential, a subject marked [NO AI] still waits, and it never applies
+// when AI_PROVIDER is claude.
 //
 // An email is confidential when ANY of these is true:
 //  1. The sender marked it Confidential / Private in Outlook (sensitivity flag).
@@ -17,6 +22,8 @@
 // saved, these env vars (comma separated) are used:
 //   RESTRICTED_DOMAINS=example.gov.in,another.com
 //   RESTRICTED_KEYWORDS=Project X,Some Customer
+
+const { isLocalAi } = require("./localAi");
 
 const RESTRICTED_DOMAINS = [
   "hal-india.co.in",
@@ -51,6 +58,7 @@ const RESTRICTED_KEYWORDS = [
 ];
 
 const CONFIDENTIAL_CATEGORY = /^confidential$/i;
+const NO_AI_MARKER = /\[\s*no[\s-]?ai\s*\]/i;
 const SUBJECT_MARKER = /\[\s*(confidential|restricted|no[\s-]?ai)\s*\]/i;
 const LABEL_WORDS = /confidential|restricted|secret|private/i;
 
@@ -113,4 +121,15 @@ const isRestrictedSender = (address) => {
     .some((d) => domain === d || domain.endsWith(`.${d}`));
 };
 
-module.exports = { checkConfidential, isRestrictedSender };
+//May the lab's own AI read this confidential mail without a staff click?
+const mayReadWithoutAsking = (markers = []) => {
+  const { current } = require("../automation/settings");
+  return current().confidential_auto_ai === true && isLocalAi() && !markers.some((m) => NO_AI_MARKER.test(m.subject || ""));
+};
+
+//May the AI read this enquiry further (tests, company details)? Confidential ones only
+//when a person released them, or when the lab's own AI read them by the setting.
+const aiMayReadRequest = (request) =>
+  !request.is_confidential || (request.confidential_handling === "ai" && (!!request.confidential_handled_by || isLocalAi()));
+
+module.exports = { checkConfidential, isRestrictedSender, mayReadWithoutAsking, aiMayReadRequest };

@@ -1,8 +1,10 @@
 // Email intake agent: classifies an incoming email and extracts RFQ details.
 //
 // Order of checks:
-//  1. Confidentiality policy  -> "confidential" (staff only, nothing sent to AI)
-//  2. Internal staff mail     -> "internal" (no AI; attached to the thread later)
+//  1. Confidentiality policy  -> "confidential" (staff only, nothing sent to AI), unless
+//     Administration lets the lab's own AI read these mails (confidentialityPolicy.js)
+//  2. Staff mail               -> "internal" (no AI; attached to the thread later), except
+//     forwards and new mails to colleagues: staff pass on requests that way (passedOn)
 //  3. AI extraction           -> "analysed"
 //
 // The AI is the lab's own model (localAi.js, localIntakeAgent.js) unless
@@ -17,7 +19,7 @@
 
 const { forFeature } = require("./claudeClient");
 const { isLocalAi } = require("./localAi");
-const { checkConfidential } = require("./confidentialityPolicy");
+const { checkConfidential, mayReadWithoutAsking } = require("./confidentialityPolicy");
 const { prepareAttachments } = require("./attachmentContent");
 const { normalizeEut } = require("./normalize");
 
@@ -39,6 +41,15 @@ const isInternal = (address) => {
 
 const isForward = (subject) => /^\s*(fw|fwd)\s*:/i.test(subject || "");
 
+// "RE: ...", also behind a tag such as "[EXTERNAL] RE: ..."
+const isReply = (subject) => /^\s*(\[[^\]]*\]\s*)*(re|aw)\s*:/i.test(subject || "");
+
+// May a staff mail pass on a customer's request? Forwards, and new mails to colleagues only:
+// not replies, and not what the lab writes to others (quotations, questions to another lab)
+const passedOn = (bundle) =>
+  isForward(bundle.subject) ||
+  (!isReply(bundle.subject) && !(bundle.to || []).some((a) => a?.address && !isInternal(a.address)));
+
 const SYSTEM_PROMPT = `You read emails received by the sales mailbox of BE Analytic Solutions, an NABL-accredited testing laboratory in Bangalore, India.
 What the company offers:
 - Environmental & mechanical testing (TS1): high/low temperature, thermal shock, humidity, temperature cycling, altitude/low pressure, salt fog, vibration, mechanical shock, bump, drop, ingress protection (IP), burn-in, ESS, etc.
@@ -57,13 +68,13 @@ Classification (choose the first that fits):
 - new_enquiry: a customer asks for a quotation, budgetary quote, feasibility or availability of TESTING (TS1 or TS2) for the first time. Use this also when testing is asked together with reliability, software or training services.
 - service_enquiry: a customer asks for a quotation, proposal, demo or details of reliability engineering, software or training/consultancy only, with no testing.
 - enquiry_followup: a customer adds information to, or chases, an earlier enquiry (e.g. replies with dimensions we asked for, "did you get my email?").
-- internal_discussion: lab staff discussing a request among themselves (forwarding for feasibility, sharing prices, etc.).
+- internal_discussion: lab staff discussing work among themselves (sharing prices, planning a running job, etc.) or writing to a customer. When staff pass on a customer's request (forwarded, attached, pasted or written in their own words), use the class of that request instead.
 - not_rfq: anything else (facility visit requests, invoices and payments, vendor offers, support requests, reminders, newsletters, spam).
 
 Extraction rules:
 - Copy values exactly as written. Never guess, estimate or convert units. If a text value is not stated, use an empty string ""; if a number is not stated, use null.
 - Record dimensions as three numbers with the unit as written. If the order is given (e.g. WxDxH), map it to length/width/height and keep the original text in dimensions_as_written.
-- When a mail was forwarded, the customer is the ORIGINAL external sender, not the staff member who forwarded it.
+- When a mail was forwarded or passed on by staff, the customer is the ORIGINAL external sender or the outside company named in it, never the staff member or BE Analytic. If no outside person is named, leave the contact fields empty.
 - Create one tests[] entry per distinct test (and per procedure if they are priced separately). Put severities, temperatures, durations, levels, categories and procedures in the fields provided.
 - Create one eut_items[] entry per distinct product/version/unit type, with its quantity.
 - Read the email body, forwarded mails and all attachments. Say where each test came from in source.
@@ -238,12 +249,12 @@ const analyzeEmail = async (bundle, { useAi = true, staffApproved = false } = {}
   });
 
   const policy = checkConfidential({ markers, texts: [...texts, ...prepared.texts] });
-  if (policy.confidential && !staffApproved) {
+  if (policy.confidential && !staffApproved && !mayReadWithoutAsking(markers)) {
     return { ...notSent("confidential mail"), decision: "confidential", reasons: policy.reasons };
   }
 
   const fromAddress = bundle.from?.address || "";
-  if (!staffApproved && isInternal(fromAddress) && !isForward(bundle.subject)) {
+  if (!staffApproved && isInternal(fromAddress) && !passedOn(bundle)) {
     return { ...notSent("internal mail"), decision: "internal", reasons: ["sent by lab staff"] };
   }
 
@@ -254,7 +265,8 @@ const analyzeEmail = async (bundle, { useAi = true, staffApproved = false } = {}
   if (isLocalAi()) {
     const { analyzeEmailLocal } = require("./localIntakeAgent"); // loaded here: it uses this file's prompt and schema
     const out = await analyzeEmailLocal(bundle);
-    return { decision: "analysed", reasons: [], model: out.model, usage: out.usage, result: out.result, attachmentNotes: out.notes };
+    // Reasons on an analysed mail: confidential, read by the lab's own AI without a click
+    return { decision: "analysed", reasons: staffApproved ? [] : policy.reasons, model: out.model, usage: out.usage, result: out.result, attachmentNotes: out.notes };
   }
 
   const model = process.env.CLAUDE_INTAKE_MODEL || "claude-opus-5-5";
@@ -304,6 +316,7 @@ module.exports = {
   analyzeEmail,
   isInternal,
   isForward,
+  isReply,
   FREE_MAIL_DOMAINS,
   // for the local model (localIntakeAgent.js)
   SYSTEM_PROMPT,

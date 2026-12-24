@@ -21,6 +21,7 @@
 const { db } = require("../../db");
 const { forFeature } = require("../intake/claudeClient");
 const { isLocalAi, isOffline } = require("../intake/localAi");
+const { aiMayReadRequest } = require("../intake/confidentialityPolicy");
 const { keepWrittenValues, pulseRateIn, sensible } = require("./valuesCheck");
 const { writtenValues, bookedTime, ipParts } = require("./writtenValues");
 const { createMatcher } = require("../masterData/testNameMatcher");
@@ -120,7 +121,7 @@ const loadPrices = () =>
 // A line made by splitting a combined request (the first part keeps the original row)
 const isPart = (t) => !!(t.split_from || t.requested_as);
 
-const aiAllowedFor = (request) => !request.is_confidential || request.confidential_handling === "ai";
+const aiAllowedFor = aiMayReadRequest;
 
 // The customer's own wording of a test
 const writtenText = (t) => [t.test_name, t.requested_as, t.procedure_or_category, t.special_requirements].filter(Boolean).join(" ");

@@ -26,7 +26,7 @@ const CLASSES = {
   new_enquiry: "wants testing, measurement or analysis done by the lab, or its price, feasibility or availability, and this is the first mail about it",
   service_enquiry: "wants only reliability engineering (MTBF, FMEA, FTA...), software (ItemSoft, FRACAS) or training, with no testing: a price, proposal, demo or details",
   enquiry_followup: "adds information to, or asks about, an enquiry or quotation already under discussion with the lab",
-  internal_discussion: "lab staff writing to each other",
+  internal_discussion: "lab staff writing to each other about running work, or the lab writing to a customer",
   not_rfq: "anything else: a company selling its own products or services to the lab, invoices and payments, support for something already bought, test reports and running jobs, visits, newsletters, spam",
 };
 const CLASSIFY_PROMPT = `You sort the emails that reach the sales mailbox of BE Analytic Solutions, a testing laboratory (environmental, mechanical and EMI/EMC tests; also reliability engineering, reliability software and training).
@@ -39,7 +39,9 @@ Rules:
 - A short or incomplete request is still an enquiry. Missing details never make it not_rfq.
 - Measurements or analysis on the customer's site (for example vibration in a building) are testing.
 - If you cannot decide between not_rfq and an enquiry, choose the enquiry: a missed customer is worse than an extra mail to check.
-- Who is buying? If the sender wants to sell something to the lab, it is not_rfq.`;
+- Who is buying? If the sender wants to sell something to the lab, it is not_rfq.
+- Lab staff (beanalytic.com) often pass on a request they received from a customer: as a forward, an attached mail, pasted text, or in their own words ("XYZ Ltd need vibration testing, please quote"). Choose the class of the customer's request then, not internal_discussion.
+- When the lab itself sends a quotation, report, schedule or question to a customer, it is internal_discussion.`;
 const CLASSIFY_SCHEMA = {
   type: "object",
   properties: {

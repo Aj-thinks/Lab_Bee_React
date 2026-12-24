@@ -131,6 +131,17 @@ const listMessages = async ({
   return data.value;
 };
 
+//A mail gets a new Graph id when it is moved to another folder: find its present id
+//anywhere in the mailbox by its internet message id. Null = no longer there.
+const findByInternetId = async (internetMessageId, mailbox) => {
+  const data = await graphGet(
+    "/messages",
+    { $filter: `internetMessageId eq '${String(internetMessageId).replace(/'/g, "''")}'`, $select: "id", $top: "1" },
+    mailbox,
+  );
+  return data.value[0]?.id || null;
+};
+
 //Read Microsoft Purview sensitivity label names from the msip_labels header,
 //e.g. "MSIP_Label_<guid>_Enabled=true; MSIP_Label_<guid>_Name=Confidential; ..."
 const parseSensitivityLabels = (msipHeader) =>
@@ -277,6 +288,7 @@ const replyWithMime = (messageId, mime) => postMime(`/messages/${messageId}/repl
 const sendMime = (mime) => postMime("/sendMail", mime);
 
 module.exports = {
+  findByInternetId,
   parseSensitivityLabels,
   getAccessToken,
   getTokenRoles,

@@ -58,7 +58,9 @@ const STATUS = {
 };
 
 const THANK_YOU_KEYS = ["thank_you_mode", "thank_you_text", "brochure_text", "brochure_months", "daily_limit", "max_age_hours", "test_addresses"];
-const READING_KEYS = ["intake_enabled", "intake_interval_min", "first_lookback_h", "internal_domains", "restricted_domains", "restricted_keywords"];
+const READING_KEYS = ["intake_enabled", "intake_interval_min", "first_lookback_h", "internal_domains", "restricted_domains", "restricted_keywords", "confidential_auto_ai"];
+// Words in braces that Lab Bee doesn't fill in, e.g. a real name typed as "{Anil}"
+const unknownWords = (text) => (String(text || "").match(/\{[^{}\n]*\}/g) || []).filter((w) => !["{name}", "{subject}", "{brochure}"].includes(w));
 const pick = (obj, keys) => Object.fromEntries(keys.map((k) => [k, obj[k]]));
 
 // ---------------------------------------------------------------------------
@@ -191,12 +193,15 @@ function Brochures({ data, onChange }) {
 
 function ThankYouTab({ page, form, set, save, saving, dirty, reload }) {
   const [testing, setTesting] = useState(false);
+  const split = (v) => String(v || "").toLowerCase().split(/[,\n]/).map((x) => x.trim()).filter(Boolean);
+  const staffDomains = split(form.internal_domains);
+  const staffTests = split(form.test_addresses).filter((a) => staffDomains.includes(a.split("@")[1]));
   const sendTest = () => {
     if (dirty) return toast.info("Save the changes first: the test uses the saved text.");
     setTesting(true);
     axios
       .post(`${API}/thank-you/test`)
-      .then((res) => toast.success(`Test sent to ${res.data.to}. Check your inbox.`))
+      .then((res) => toast.success(`Test sent to ${res.data.to}. Check the inboxes.`))
       .catch((err) => toast.error(errorOf(err, "The test could not be sent")))
       .finally(() => setTesting(false));
   };
@@ -243,7 +248,12 @@ function ThankYouTab({ page, form, set, save, saving, dirty, reload }) {
           fullWidth
           value={form.thank_you_text}
           onChange={(e) => set("thank_you_text", e.target.value)}
-          helperText="{name} = the sender's name (or Sir/Madam), {subject} = their subject, {brochure} = the paragraph below, only for new customers"
+          error={unknownWords(form.thank_you_text).length > 0}
+          helperText={
+            unknownWords(form.thank_you_text).length > 0
+              ? `Every customer would see ${unknownWords(form.thank_you_text).join(", ")} as written. Use {name} where the customer's name goes.`
+              : "{name} = the sender's name (or Sir/Madam), {subject} = their subject, {brochure} = the paragraph below, only for new customers"
+          }
         />
         <TextField
           label="Paragraph for new customers ({brochure})"
@@ -307,7 +317,12 @@ function ThankYouTab({ page, form, set, save, saving, dirty, reload }) {
               label="Testing: only these addresses (leave empty for everyone)"
               value={form.test_addresses}
               onChange={(e) => set("test_addresses", e.target.value)}
-              helperText="Comma separated, e.g. your own Gmail. While filled in, no customer gets a thank-you."
+              error={staffTests.length > 0}
+              helperText={
+                staffTests.length
+                  ? `${staffTests.join(", ")}: enquiries from a staff domain are never treated as customer enquiries. Use an outside address such as Gmail.`
+                  : "Comma separated, outside addresses such as your own Gmail. While filled in, only enquiries sent FROM these addresses get a thank-you."
+              }
             />
           </Grid>
         </Grid>
@@ -318,9 +333,12 @@ function ThankYouTab({ page, form, set, save, saving, dirty, reload }) {
           {saving ? "Saving…" : "Save"}
         </Button>
         <Button variant="outlined" startIcon={testing ? <CircularProgress size={16} /> : <SendIcon />} disabled={testing} onClick={sendTest}>
-          Send a test to me
+          Send a test
         </Button>
       </Stack>
+      <Typography variant="body2" color="text.secondary">
+        The test goes to you and to the addresses in the test list. It only shows how the email looks: it creates no enquiry.
+      </Typography>
     </Stack>
   );
 }
@@ -477,7 +495,7 @@ function ReadingTab({ page, form, set, save, saving, dirty }) {
             label="Staff email domains"
             value={form.internal_domains}
             onChange={(e) => set("internal_domains", e.target.value)}
-            helperText="Mail from these domains is staff mail: not read by the AI, never thanked"
+            helperText="Mail from these domains is staff mail, never thanked. Requests staff forward or write to the mailbox are read; their replies (Re:) are not"
           />
           <TextField
             size="small"
@@ -485,7 +503,7 @@ function ReadingTab({ page, form, set, save, saving, dirty }) {
             label="Extra confidential domains"
             value={form.restricted_domains}
             onChange={(e) => set("restricted_domains", e.target.value)}
-            helperText="Added to the built-in list (HAL, BEL, DRDO, ISRO …). Mail mentioning them waits for staff and is never read by the AI automatically."
+            helperText="Added to the built-in list (HAL, BEL, DRDO, ISRO …). Mail mentioning them counts as confidential."
           />
           <TextField
             size="small"
@@ -496,6 +514,28 @@ function ReadingTab({ page, form, set, save, saving, dirty }) {
             helperText="Comma separated, e.g. a project or customer name"
           />
         </Stack>
+      </Paper>
+      <Paper variant="outlined" sx={{ p: 1.5 }}>
+        <FormControlLabel
+          control={
+            <Switch
+              checked={!!form.confidential_auto_ai && page.localAi}
+              disabled={!page.localAi}
+              onChange={(e) => set("confidential_auto_ai", e.target.checked)}
+            />
+          }
+          label={<Typography fontWeight={700}>Read confidential emails with the lab&apos;s own AI automatically</Typography>}
+        />
+        <Typography variant="body2" color="text.secondary">
+          {!page.localAi
+            ? "Not available: this server does not use the lab's own AI."
+            : form.confidential_auto_ai
+              ? "On: new confidential emails are read like any other. They stay marked Confidential, and the text stays on the lab's own computers. Mails with [NO AI] in the subject still wait for staff."
+              : "Off: confidential emails wait until a person clicks \"Send to AI\" or \"Handle manually\" in the enquiry."}
+        </Typography>
+        <Typography variant="body2" color="text.secondary" mt={0.5}>
+          Switch it on only if your agreements with these customers allow it. It applies to emails read from now on; enquiries already waiting still need the click.
+        </Typography>
       </Paper>
       <Box>
         <Button variant="contained" disabled={!dirty || saving} onClick={() => save(READING_KEYS)}>
@@ -566,7 +606,7 @@ export default function EnquiryAutomation() {
       {!page.sendAllowed && form.thank_you_mode !== "off" && (
         <Alert severity="info" sx={{ mb: 1 }}>
           This server does not send emails (MAILBOX_SEND_ALLOWED is not set), so it prepares no thank-you emails. Only the live server sends them.
-          "Send a test to me" still works here.
+          "Send a test" still works here.
         </Alert>
       )}
       <Tabs value={tab} onChange={(e, v) => setParams({ tab: v })} variant="scrollable" sx={{ mb: 1.5 }}>

@@ -14,7 +14,7 @@
 // MATCH_WINDOW_DAYS.
 
 const crypto = require("crypto");
-const { isInternal, isForward, FREE_MAIL_DOMAINS } = require("./emailIntakeAgent");
+const { isInternal, isForward, isReply, FREE_MAIL_DOMAINS } = require("./emailIntakeAgent");
 const { db } = require("../../db");
 const workflow = require("../enquiry/workflow");
 const { assignWith } = require("../enquiry/rfqNumber");
@@ -37,7 +37,7 @@ const normalizeName = (s) => (s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ")
 //Customer email used for matching: the extracted customer, or the external sender.
 const contactOf = (row) => {
   const c = row.extracted?.customer?.contact_email;
-  if (c) return c.toLowerCase();
+  if (c && !isInternal(c)) return c.toLowerCase();
   if (!row.from_address || isInternal(row.from_address)) return null;
   return row.from_address.toLowerCase();
 };
@@ -115,6 +115,10 @@ const CONFIDENTIAL_NOTICE_SUBJECT =
 const confidentialLooksLikeEnquiry = (subject) =>
   CONFIDENTIAL_ENQUIRY_SUBJECT.test(subject || "") && !CONFIDENTIAL_NOTICE_SUBJECT.test(subject || "");
 
+// A confidential mail that the lab's own AI read without a staff click (setting on the
+// Enquiry Automation page): analysed, but with the reasons why it is confidential
+const readAsConfidential = (row) => row.decision === "analysed" && (row.decision_reasons || []).length > 0;
+
 //Decide what to do with one inbound email.
 const planFor = (row, existing) => {
   const id = existing?.id;
@@ -123,13 +127,18 @@ const planFor = (row, existing) => {
     if (!confidentialLooksLikeEnquiry(row.subject)) {
       return { action: "ignored", why: "confidential, subject does not look like an enquiry" };
     }
-    if (!isInternal(row.from_address) || isForward(row.subject)) {
+    if (!isInternal(row.from_address) || !isReply(row.subject)) {
       return { action: "create", confidential: true };
     }
     return { action: "ignored", why: "confidential staff mail without a request" };
   }
   if (row.decision === "internal") {
     return existing ? { action: "linked", requestId: id } : { action: "ignored", why: "staff mail" };
+  }
+  // A mail staff wrote themselves makes an enquiry only when it passes on a new request
+  const ownWords = isInternal(row.from_address) && !isForward(row.subject);
+  if (ownWords && !existing && ["enquiry_followup", "slot_request"].includes(row.classification)) {
+    return { action: "ignored", why: "staff mail about an enquiry that was not found" };
   }
   switch (row.classification) {
     case "new_enquiry":
@@ -240,8 +249,11 @@ const insertEuts = async (q, requestId, eutItems) => {
 //Create a request (and its EUTs and tests) from one inbound email.
 const createRequest = async (q, row, { confidential = false } = {}) => {
   const x = confidential ? null : row.extracted;
+  const autoRead = readAsConfidential(row);
   const external = row.from_address && !isInternal(row.from_address);
-  const contactEmail = x?.customer?.contact_email || (external ? row.from_address : null);
+  // Passed on by staff: their own address is never the customer's
+  const written = isInternal(x?.customer?.contact_email) ? null : x?.customer?.contact_email;
+  const contactEmail = written || (external ? row.from_address : null);
   const reasons = (row.decision_reasons || []).join("; ");
   // Reliability / software / training items, and whether the enquiry is only for them
   // (then it has no test lines and goes to Admin and sales: departments 'SERVICES')
@@ -283,10 +295,12 @@ const createRequest = async (q, row, { confidential = false } = {}) => {
             ...(row.classification === "slot_request" && { slot_request: true }),
             ...(serviceOnly && { service_enquiry: true }),
             ...(services.length && { services }),
+            ...(autoRead && { confidential_reasons: row.decision_reasons }),
           },
     ),
-    is_confidential: confidential ? 1 : 0,
-    confidential_handling: confidential ? "pending" : null,
+    is_confidential: confidential || autoRead ? 1 : 0,
+    confidential_handling: confidential ? "pending" : autoRead ? "ai" : null,
+    ...(autoRead && { confidential_handled_at: new Date() }),
     ...(serviceOnly && { departments: workflow.SERVICES_TEAM }),
   };
 
@@ -391,11 +405,37 @@ const mergeIntoRequest = async (q, requestId, row, { followup, noteLabel = "Foll
   return changes;
 };
 
+//A confidential mail read by the lab's own AI was added to an enquiry: mark the enquiry too
+const markConfidential = async (q, requestId, row) => {
+  const [req] = await q("SELECT is_confidential, request_flags FROM feasibility_requests WHERE id = ?", [requestId]);
+  if (!req || req.is_confidential) return;
+  let flags = req.request_flags || {};
+  try {
+    if (typeof flags === "string") flags = JSON.parse(flags) || {};
+  } catch {
+    flags = {};
+  }
+  await q("UPDATE feasibility_requests SET ? WHERE id = ?", [
+    {
+      is_confidential: 1,
+      confidential_handling: "ai",
+      confidential_handled_at: new Date(),
+      request_flags: JSON.stringify({ ...flags, confidential_reasons: row.decision_reasons }),
+    },
+    requestId,
+  ]);
+};
+
 //Handle one inbound email inside a transaction. Returns { plan, existing, requestId, changes }.
 const handleEmail = async (conn, row, { dryRun = false, virtual = [] } = {}) => {
   const q = (sql, params) => conn.query(sql, params).then(([rows]) => rows);
   const existing = await findExisting(q, row, virtual);
-  const plan = planFor(row, existing);
+  let plan = planFor(row, existing);
+  if (readAsConfidential(row) && ["followup", "duplicate"].includes(plan.action) && !String(plan.requestId).startsWith("new#")) {
+    // Staff chose to enter this enquiry themselves: keep the mail as history only
+    const [req] = await q("SELECT confidential_handling FROM feasibility_requests WHERE id = ?", [plan.requestId]);
+    if (req?.confidential_handling === "manual") plan = { action: "linked", requestId: plan.requestId };
+  }
 
   if (dryRun) {
     if (plan.action === "create") {
@@ -429,6 +469,7 @@ const handleEmail = async (conn, row, { dryRun = false, virtual = [] } = {}) => 
       requestId = await createRequest(q, row, { confidential: !!plan.confidential });
     } else if (plan.action === "duplicate" || plan.action === "followup") {
       changes = await mergeIntoRequest(q, requestId, row, { followup: plan.action === "followup" });
+      if (readAsConfidential(row)) await markConfidential(q, requestId, row);
     }
     await q("UPDATE inbound_emails SET request_id = ?, request_action = ? WHERE id = ?", [
       requestId,
@@ -448,7 +489,11 @@ const handleEmail = async (conn, row, { dryRun = false, virtual = [] } = {}) => 
 //timeline and its owner (or the stage's team) is told.
 const afterEmail = async (row, { plan, requestId, changes }) => {
   if (!requestId) return;
-  if (plan.action === "create") return workflow.onCreated(requestId);
+  if (plan.action === "create") await workflow.onCreated(requestId);
+  if (readAsConfidential(row) && ["create", "followup", "duplicate"].includes(plan.action)) {
+    await workflow.logEvent(requestId, "sent_to_ai", { note: "Read by the lab's own AI (setting on the Enquiry Automation page)", data: { automatic: true } });
+  }
+  if (plan.action === "create") return;
   if (changes?.some((c) => /new test/.test(c))) {
     await workflow.refreshDepartments(requestId);
     require("../enquiry/readQueue").readSoon(requestId);

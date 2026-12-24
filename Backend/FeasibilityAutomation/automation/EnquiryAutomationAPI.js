@@ -9,6 +9,7 @@ const { db } = require("../../db");
 const access = require("../../access/accessControl");
 const settings = require("./settings");
 const thankYou = require("../autoReply/thankYou");
+const { isLocalAi } = require("../intake/localAi");
 
 const query = (sql, params) => db.promise().query(sql, params).then(([rows]) => rows);
 const fail = (status, message) => Object.assign(new Error(message), { status });
@@ -55,6 +56,7 @@ const enquiryAutomationAPIs = (app) => {
         settings: settings.current(),
         mailbox: process.env.RFQ_MAILBOX || null,
         sendAllowed: settings.sendAllowed(),
+        localAi: isLocalAi(),
         lastRun: lastRun || null,
         counts: { waiting: Number(counts.waiting || 0), failed: Number(counts.failed || 0), sentToday: Number(counts.sent_today || 0) },
         ...(await filesSummary()),
@@ -73,12 +75,26 @@ const enquiryAutomationAPIs = (app) => {
     admin(async (req) => thankYou.preview({ ...settings.current(), ...req.body })),
   );
 
-  // Send the saved text with the brochures to the logged-in user
+  // Send the saved text with the brochures to the logged-in user and the test list
   app.post(
     "/api/enquiry-automation/thank-you/test",
     admin(async (req, me) => {
-      await thankYou.sendTest(me.user.email, settings.current());
-      return { success: true, to: me.user.email };
+      const s = settings.current();
+      const to = [...new Set([me.user.email, ...settings.listOf(s.test_addresses)].filter(Boolean).map((a) => a.trim().toLowerCase()))];
+      if (!to.length) throw fail(400, "Your user has no email address in Lab Bee");
+      const wrong = to.filter((a) => !/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(a));
+      if (wrong.length) throw fail(400, `Not a valid email address: ${wrong.join(", ")}. Separate addresses with commas.`);
+      if (to.length > 10) throw fail(400, "At most 10 addresses can get a test. Shorten the test list.");
+      const sent = [];
+      for (const address of to) {
+        try {
+          await thankYou.sendTest(address, s); // one mail each: nobody sees the other addresses
+        } catch (err) {
+          throw fail(err.status || 500, `${address}: ${err.message}${sent.length ? ` (already sent to ${sent.join(", ")})` : ""}`);
+        }
+        sent.push(address);
+      }
+      return { success: true, to: sent.join(", ") };
     }),
   );
 

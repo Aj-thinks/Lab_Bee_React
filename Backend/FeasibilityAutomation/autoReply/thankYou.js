@@ -210,6 +210,7 @@ const logOnEnquiry = (requestId, note) => {
 //Send the thank-you for one auto_replies row (reply in the customer's thread).
 const sendOne = async (reply, { userId = null, info = null } = {}) => {
   const s = settings.current();
+  settings.checkPlaceholders(s); // a text saved before this check existed
   const [email] = await query("SELECT * FROM inbound_emails WHERE id = ?", [reply.inbound_email_id]);
   if (!email) throw fail(404, "The email is no longer stored");
   info = info || (await graph.getReplyInfo(email.graph_message_id));
