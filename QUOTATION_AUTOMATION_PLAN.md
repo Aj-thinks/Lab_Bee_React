@@ -4,9 +4,9 @@
 
 | | |
 |---|---|
-| Last updated | 2026-12-22 |
+| Last updated | 2026-12-24 |
 | Replaces | `AUTOMATION_PLAN.md`, renamed to this file. Its old Part A, Part C and build order are rewritten below. The report automation part (old Part B) is not covered here; see the note in section 7. |
-| State of the code described | Branch `feature/local-llm-in-server` at `6869aee` (2026-12-16), plus the uncommitted thank-you email and Enquiry Automation page (2026-12-22) |
+| State of the code described | `main` at `817b8dc` (2026-12-24): includes the thank-you email, the Enquiry Automation page and the Leads & Follow-ups page |
 | Mailbox | `sales@beanalytic.com` (Microsoft 365) |
 
 How to use this document:
@@ -218,12 +218,12 @@ On screen these show as **5 steps**: Received → Feasibility & reply → Quote 
 | `RFQ_FILES_DIR` | Where mail attachments and brochures are stored |
 | `EMAIL_ID`, `EMAIL_PASSWORD` | Gmail SMTP, used only by the older customer portal and the password-reset OTP, not by the enquiry flow |
 
-### 3.12 What is live and what is not (2026-12-22)
+### 3.12 What is live and what is not (2026-12-24)
 
-- **Live server:** last known (2026-12-14) to run the older version that reads emails with Claude. The local-AI version is on branch `feature/local-llm-in-server`, not merged or deployed.
-- **The local AI for the live server** needs the SSH tunnel to the GPU PC (Part 3 of `LOCAL_LLM_LAPTOP_GUIDE.md`). Until then, mails on live would wait unread.
+- **Live server:** runs `bbf05f1` (deployed 2026-12-22), which reads emails with the local AI only.
+- **The local AI for the live server** needs the SSH tunnel to the GPU PC (`LOCAL_LLM_LAPTOP_GUIDE.md`: Part 4 for the RTX 5090 PC, Part 3 for the laptop). Until then, mails on live wait unread.
 - **The Enquiries and Enquiry Dashboard menu items are hidden** (`HIDDEN_MENU_ITEMS` in `frontend/src/Pages/menuCatalog.jsx`) until the user has checked the pages.
-- **The thank-you email and the Enquiry Automation page** are built on the branch (uncommitted on 2026-12-22), not deployed. Mail.Send was granted in Entra on 2026-12-22 (company-wide until section 5 is done).
+- **The thank-you email and the Enquiry Automation page** and the Leads & Follow-ups page are on `main`, not deployed yet. Since 2026-12-24 the app's mail access is limited to sales@ (section 5).
 
 ---
 
@@ -398,7 +398,7 @@ The page is at `/enquiry_automation`, menu key `enquiry_automation`, in the Admi
 ### 4.11 Rollout
 
 1. **Now, on dev:** open Enquiry Automation, write the text, upload the brochures, and click **Send a test to me**. This works now, because Mail.Send is granted. Check the mail in Outlook and on a phone.
-2. **IT** does section 5, so the app reaches only sales@. This should happen before going live, because Mail.Send is now granted for the whole company.
+2. **Section 5**, so the app reaches only sales@: done 2026-12-24; reading and **Send a test to me** both work.
 3. **Deploy** to live with the local-AI tunnel (`LOCAL_LLM_LAPTOP_GUIDE.md` Part 4 for the RTX 5090 PC, Part 3 for the laptop). Add `MAILBOX_SEND_ALLOWED=true` to the live `.env.production`, then restart.
 4. **Live test** (full test list: `LOCAL_LLM_LAPTOP_GUIDE.md` step 22): put two staff Gmail addresses in the test list, mode **Ask before sending**. Send enquiries from them, then check the Thank-you list and the reply in Gmail.
 5. **Pilot:** empty the test list and keep **Ask before sending** for about 2 weeks. Staff send or skip each one and note the wrong ones.
@@ -411,11 +411,11 @@ The page is at `/enquiry_automation`, menu key `enquiry_automation`, in the Admi
 > **For:** the Microsoft 365 administrator of beanalytic.com.
 > **Goal:** let the existing Lab Bee app registration **read and send from** the `sales@beanalytic.com` mailbox **only**, and from no other mailbox in the company.
 > **Time:** about 30 minutes of work, plus up to 2 hours for Microsoft to apply the changes.
-> **When:** now. Mail.Send was granted in Entra on 2026-12-22. Granted there, it lets the app send as **any** user in the company until this setup is done.
+> **Status:** set up on 2026-12-24. Scope and both roles work (sales@ InScope True, another mailbox False), admin consent for both Mail permissions was revoked in Entra, and reading sales@ works with no Mail permission in the token, and **Send a test to me** arrived. There was no old Application Access Policy, so E3 was not needed. **Left:** remove the two unused Mail rows in API permissions (E2) if still listed, and note the client secret's expiry date.
 
 ### 5.0 What exists today, and what changes
 
-| | Today (2026-12-22) | After this setup |
+| | Before (2026-12-22) | After this setup (2026-12-24) |
 |---|---|---|
 | App registration | Exists (Lab Bee reads sales@) | Same app. No new app and no new secret |
 | Permissions | `Mail.Read` and `Mail.Send` (Application), granted in **Microsoft Entra** with admin consent | `Mail.Read` and `Mail.Send` granted in **Exchange Online**, limited to sales@. Nothing in Entra |
@@ -628,8 +628,8 @@ Qwen3-1.7B already runs on the Lab Bee server (`LOCAL_LLM_SERVER_GUIDE.md`; abou
 ## 8. Checks before going live
 
 **Mail reading:**
-- [ ] After section 5: `testGraphMail.js --days 1` lists recent sales@ mails.
-- [ ] `Test-ServicePrincipalAuthorization` shows InScope = False for another mailbox.
+- [x] After section 5: `testGraphMail.js --days 1` lists recent sales@ mails.
+- [x] `Test-ServicePrincipalAuthorization` shows InScope = False for another mailbox.
 - [ ] Enquiry Automation → Email reading shows a recent "Last check".
 
 **Thank-you email:**
