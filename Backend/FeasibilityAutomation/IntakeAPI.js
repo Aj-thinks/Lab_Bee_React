@@ -415,9 +415,10 @@ const intakeAPIs = (app) => {
     if (!requireUser(req, res)) return;
     try {
       const [lastRun] = await query("SELECT * FROM intake_runs ORDER BY id DESC LIMIT 1");
+      const s = require("./automation/settings").current();
       res.json({
-        enabled: process.env.EMAIL_INTAKE_ENABLED === "true",
-        interval_min: parseInt(process.env.EMAIL_INTAKE_INTERVAL_MIN || "5"),
+        enabled: s.intake_enabled,
+        interval_min: s.intake_interval_min,
         mailbox: process.env.RFQ_MAILBOX || null,
         last_run: lastRun || null,
       });

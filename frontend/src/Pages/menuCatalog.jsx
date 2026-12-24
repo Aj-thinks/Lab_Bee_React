@@ -31,6 +31,7 @@ import SmartToyIcon from "@mui/icons-material/SmartToy";
 import CompareArrowsIcon from "@mui/icons-material/CompareArrows";
 import ShowChartIcon from "@mui/icons-material/ShowChart";
 import TableChartIcon from "@mui/icons-material/TableChart";
+import MarkEmailReadIcon from "@mui/icons-material/MarkEmailRead";
 
 // Side-menu groups, in their usual order (a department's own group is shown first)
 export const MENU_GROUPS = [
@@ -287,6 +288,14 @@ export const MENU_ITEMS = [
     path: "/user_management",
     group: "admin",
     icon: <ManageAccountsIcon />,
+  },
+  {
+    // thank-you email to new enquiries and the mailbox reading settings (Administration)
+    key: "enquiry_automation",
+    label: "Enquiry Automation",
+    path: "/enquiry_automation",
+    group: "admin",
+    icon: <MarkEmailReadIcon />,
   },
   {
     key: "ai_compare",

@@ -207,13 +207,15 @@ const processMessage = async (id, { print = true, save = false } = {}) => {
   console.log(
     `   Granted application permissions: ${roles.roles.join(", ") || "(none)"}`,
   );
+  // With Exchange RBAC for Applications (QUOTATION_AUTOMATION_PLAN.md section 5) the
+  // mail permissions are given in Exchange and are NOT in the token, so this is only a
+  // note: reading the mailbox below is the real test.
   if (!roles.roles.some((r) => r.startsWith("Mail."))) {
-    console.error(
-      "\n❌ No Mail.* application permission in the token. Add Mail.Read under " +
-        "API permissions → Microsoft Graph → Application permissions, then click " +
-        '"Grant admin consent".',
+    console.log(
+      "   ℹ️  No Mail.* permission in the token. That is expected when the permissions are " +
+        "given in Exchange (RBAC for Applications). If reading fails below with " +
+        "ErrorAccessDenied, check the Exchange role assignments.",
     );
-    process.exit(1);
   }
 
   // Step 2: single message mode

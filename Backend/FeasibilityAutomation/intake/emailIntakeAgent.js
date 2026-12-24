@@ -13,7 +13,7 @@
 //   CLAUDE_PROVIDER      - "anthropic" or "foundry" (optional, see getClient)
 //   ANTHROPIC_FOUNDRY_API_KEY, ANTHROPIC_FOUNDRY_RESOURCE (or ANTHROPIC_FOUNDRY_BASE_URL)
 //   CLAUDE_INTAKE_MODEL  - model ID or Foundry deployment name (default claude-opus-5-5)
-//   INTERNAL_DOMAINS     - staff email domains (default beanalytic.com)
+//   staff email domains: Enquiry Automation page (default INTERNAL_DOMAINS, else beanalytic.com)
 
 const { forFeature } = require("./claudeClient");
 const { isLocalAi } = require("./localAi");
@@ -26,11 +26,11 @@ const MAX_BODY_CHARS = 30000;
 const FREE_MAIL_DOMAINS =
   /@(gmail|googlemail|yahoo|ymail|rediffmail|hotmail|outlook|live|msn|icloud|me|aol|proton|protonmail|zoho)\.[a-z.]+$/i;
 
-const internalDomains = () =>
-  (process.env.INTERNAL_DOMAINS || "beanalytic.com")
-    .split(",")
-    .map((d) => d.trim().toLowerCase())
-    .filter(Boolean);
+// Staff domains: Enquiry Automation page (default INTERNAL_DOMAINS or beanalytic.com)
+const internalDomains = () => {
+  const { current, listOf } = require("../automation/settings");
+  return listOf(current().internal_domains).map((d) => d.toLowerCase());
+};
 
 const isInternal = (address) => {
   const domain = (address || "").split("@")[1]?.toLowerCase();

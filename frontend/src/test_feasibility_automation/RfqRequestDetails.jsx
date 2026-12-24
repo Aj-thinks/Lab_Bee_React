@@ -124,6 +124,7 @@ const EVENT_TEXT = {
   quotation_saved: (e) => `Quotation saved: ${e.data?.quotation_ref || ""}${e.data?.quote_value != null ? `, ${rupees(e.data.quote_value)}` : ""}`,
   sent_to_ai: () => "Confidential email sent to the AI",
   handle_manually: () => "Confidential email: handled manually",
+  thank_you: () => "Thank-you email",
 };
 
 const PREVIEWABLE = ["pdf", "png", "jpg", "jpeg", "gif", "bmp", "webp", "docx"];

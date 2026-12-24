@@ -26,7 +26,7 @@ const MENU_KEYS = [
   "ts2_jobcards", "ts2_jc_allocation", "ts2_slot_booking", "ts2_calibration",
   "nabl_scope", "test_types", "test_pricing", "chamber_specs", "test_durations",
   "projects",
-  "user_management", "ai_compare",
+  "user_management", "ai_compare", "enquiry_automation",
   // Not side-menu items: other things a department / role may see, ticked in the same table
   // (frontend menuCatalog.jsx ACCESS_ITEMS)
   "ts1_jc_test_tables",

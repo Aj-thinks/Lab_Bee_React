@@ -58,6 +58,7 @@ import ReportsBoard from "./JC/ReportWorkflow/ReportsBoard";
 import ChamberBreakdowns from "./JC/Breakdowns/ChamberBreakdowns";
 import AskLabBee from "./Assistant/AskLabBee";
 import AiCompare from "./Assistant/AiCompare";
+import EnquiryAutomation from "./test_feasibility_automation/EnquiryAutomation";
 import QuotationSettings from "./Quote/QuotationSettings";
 import JCSettings from "./JC/JCSettings";
 import JobCardsInsights from "./JC/Dashboards/JobCardsInsights";
@@ -315,6 +316,14 @@ function App() {
             element={
               <ProtectedRoute>
                 <AskLabBee />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="enquiry_automation"
+            element={
+              <ProtectedRoute>
+                <EnquiryAutomation />
               </ProtectedRoute>
             }
           />

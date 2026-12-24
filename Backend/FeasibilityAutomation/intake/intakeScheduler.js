@@ -1,17 +1,19 @@
 // Scheduled email intake: every few minutes, read new mails from the RFQ mailbox,
-// analyse them and create/update feasibility requests. It only reads mail and
-// writes to the database; it never sends anything.
+// analyse them and create/update feasibility requests, then send or queue the
+// thank-you emails for new enquiries (autoReply/thankYou.js).
 //
-// Env vars:
-//   EMAIL_INTAKE_ENABLED=true        turn it on (off by default)
-//   EMAIL_INTAKE_INTERVAL_MIN=5      minutes between runs
-//   EMAIL_INTAKE_FIRST_LOOKBACK_H=24 how far back the very first run looks
+// On/off, minutes between runs and the first look-back are set on the Enquiry
+// Automation page (automation/settings.js). Their defaults are the old env vars
+// EMAIL_INTAKE_ENABLED, EMAIL_INTAKE_INTERVAL_MIN and EMAIL_INTAKE_FIRST_LOOKBACK_H.
+// A check every minute applies a change without restarting the backend.
 
 const schedule = require("node-schedule");
 const { db } = require("../../db");
 const { runIntakeOnce } = require("./intakeService");
 const { processPendingEmails } = require("./requestService");
 const { migrateFeasibilityForEmailIntake } = require("../feasibility_tables");
+const settings = require("../automation/settings");
+const { runThankYou } = require("../autoReply/thankYou");
 
 const OVERLAP_MIN = 15; // re-check a little before the last run; stored mails are skipped
 
@@ -27,7 +29,7 @@ const checkSince = async (mailbox) => {
     [mailbox],
   );
   if (last) return new Date(new Date(last.started_at).getTime() - OVERLAP_MIN * 60 * 1000);
-  const hours = parseInt(process.env.EMAIL_INTAKE_FIRST_LOOKBACK_H || "24");
+  const hours = settings.current().first_lookback_h;
   return new Date(Date.now() - hours * 60 * 60 * 1000);
 };
 
@@ -48,6 +50,8 @@ const runScheduledIntake = async () => {
 
     const mails = await runIntakeOnce({ since });
     const requests = await processPendingEmails(db);
+    // Thank-you emails never fail the run
+    await runThankYou().catch((err) => console.error("[thank-you] failed:", err.message));
 
     await query(
       `UPDATE intake_runs SET finished_at = NOW(), status = 'success', mails_seen = ?,
@@ -83,20 +87,41 @@ const runScheduledIntake = async () => {
   }
 };
 
-const startEmailIntake = async () => {
-  if (process.env.EMAIL_INTAKE_ENABLED !== "true") {
-    console.log("[email-intake] disabled (set EMAIL_INTAKE_ENABLED=true to turn on)");
-    return;
+let lastStart = 0;
+let readingResumed = false;
+
+//Every minute: run when the intake is on and its interval has passed.
+const tick = async () => {
+  try {
+    await settings.load();
+  } catch (err) {
+    console.error("[email-intake] could not read the settings:", err.message);
   }
-  const minutes = Math.max(1, parseInt(process.env.EMAIL_INTAKE_INTERVAL_MIN || "5"));
+  const s = settings.current();
+  if (!s.intake_enabled) return;
+  if (!readingResumed) {
+    readingResumed = true;
+    require("../enquiry/readQueue").resumeReading().catch((err) => console.error("[tests] resume failed:", err.message));
+  }
+  if (Date.now() - lastStart < s.intake_interval_min * 60 * 1000 - 5000) return;
+  lastStart = Date.now();
+  await runScheduledIntake();
+};
+
+const startEmailIntake = async () => {
   await migrateFeasibilityForEmailIntake();
+  await settings.load();
   // Mark runs left as 'running' by a server restart as failed
   await query(
     "UPDATE intake_runs SET status = 'failed', error = 'server restarted during run' WHERE status = 'running'",
   );
-  schedule.scheduleJob(`*/${minutes} * * * *`, runScheduledIntake);
-  require("../enquiry/readQueue").resumeReading().catch((err) => console.error("[tests] resume failed:", err.message));
-  console.log(`[email-intake] enabled, checking ${process.env.RFQ_MAILBOX} every ${minutes} min`);
+  schedule.scheduleJob("* * * * *", tick);
+  const s = settings.current();
+  console.log(
+    s.intake_enabled
+      ? `[email-intake] enabled, checking ${process.env.RFQ_MAILBOX} every ${s.intake_interval_min} min`
+      : "[email-intake] off (turn it on on the Enquiry Automation page)",
+  );
 };
 
 module.exports = { startEmailIntake, runScheduledIntake };

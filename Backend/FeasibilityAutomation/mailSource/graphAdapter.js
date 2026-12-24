@@ -1,6 +1,6 @@
 // Microsoft Graph mailbox adapter (app-only / client-credentials flow).
 // Reads mail from one mailbox (RFQ_MAILBOX) so the email intake agent never
-// talks to Graph directly. Another adapter (IMAP, Gmail) can expose the same
+// talks to Graph directly, and sends the thank-you email (autoReply/thankYou.js). Another adapter (IMAP, Gmail) can expose the same
 // functions later without changing the agent.
 //
 // Required env vars:
@@ -203,6 +203,79 @@ const getAttachments = async (messageId, mailbox) => {
   return result;
 };
 
+// ---------------------------------------------------------------------------
+// Thank-you email (autoReply/thankYou.js). Reading needs Mail.Read; sending needs
+// Mail.Send. Nothing here needs Mail.ReadWrite: no drafts are created.
+
+//What the thank-you step needs to know about one received mail: recipients, the
+//headers that mark automatic mail, and the plain-text body to quote.
+const getReplyInfo = async (messageId) => {
+  const msg = await graphGet(`/messages/${messageId}`, {
+    $select:
+      "id,internetMessageId,conversationId,subject,from,replyTo,toRecipients,ccRecipients,receivedDateTime,body,internetMessageHeaders",
+  });
+  const headers = {};
+  for (const h of msg.internetMessageHeaders || []) headers[h.name.toLowerCase()] = h.value;
+  delete msg.internetMessageHeaders;
+  return { ...msg, headers };
+};
+
+//All mails of a conversation (inbox, sent items, drafts...), oldest first.
+const threadMessages = async (conversationId) => {
+  const data = await graphGet("/messages", {
+    $filter: `conversationId eq '${String(conversationId).replace(/'/g, "''")}'`,
+    $select: "id,from,sentDateTime,receivedDateTime,isDraft",
+    $top: "50",
+  });
+  return data.value || [];
+};
+
+//Search the mailbox's Sent Items (e.g. for a domain). Returns recipients and dates.
+const searchSentItems = async (term, top = 50) => {
+  const data = await graphGet("/mailFolders/sentitems/messages", {
+    $search: `"${String(term).replace(/"/g, "")}"`,
+    $select: "toRecipients,ccRecipients,sentDateTime",
+    $top: String(top),
+  });
+  return data.value || [];
+};
+
+// Graph refuses requests over 4 MB; the MIME is sent base64-encoded
+const MAX_REQUEST_BYTES = 4 * 1024 * 1024;
+
+//POST a raw MIME message (Buffer) as base64, the way Graph expects MIME.
+const postMime = async (path, mime) => {
+  const body = Buffer.from(mime).toString("base64");
+  if (body.length > MAX_REQUEST_BYTES - 64 * 1024) {
+    const err = new Error(
+      `The email is too large for Microsoft Graph (${(body.length / 1048576).toFixed(1)} MB encoded, limit 4 MB). Use smaller brochures or a website link.`,
+    );
+    err.code = "TooLarge";
+    throw err;
+  }
+  const token = await getAccessToken();
+  const mailbox = encodeURIComponent(process.env.RFQ_MAILBOX);
+  const res = await fetch(`${GRAPH_BASE}/users/${mailbox}${path}`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "text/plain" },
+    body,
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    const err = new Error(`Graph ${res.status}: ${data.error?.code} - ${data.error?.message}`);
+    err.status = res.status;
+    err.code = data.error?.code;
+    throw err;
+  }
+};
+
+//Reply to a received mail from the mailbox, in its thread, with our own MIME
+//(body and attachments). Saved in Sent Items. Needs Mail.Send.
+const replyWithMime = (messageId, mime) => postMime(`/messages/${messageId}/reply`, mime);
+
+//Send a new mail from the mailbox (used for "send a test to me"). Needs Mail.Send.
+const sendMime = (mime) => postMime("/sendMail", mime);
+
 module.exports = {
   parseSensitivityLabels,
   getAccessToken,
@@ -210,4 +283,9 @@ module.exports = {
   listMessages,
   getMessage,
   getAttachments,
+  getReplyInfo,
+  threadMessages,
+  searchSentItems,
+  replyWithMime,
+  sendMime,
 };

@@ -459,6 +459,10 @@ feasibilityAPIs(app);
 const { intakeAPIs } = require("./FeasibilityAutomation/IntakeAPI");
 intakeAPIs(app);
 
+// Administration only: Enquiry Automation page (mailbox reading, thank-you email)
+const { enquiryAutomationAPIs } = require("./FeasibilityAutomation/automation/EnquiryAutomationAPI");
+enquiryAutomationAPIs(app);
+
 // Administration only: Claude usage / credits and the Claude vs local model comparison
 const { aiAdminAPIs } = require("./FeasibilityAutomation/AiAdminAPI");
 aiAdminAPIs(app);
@@ -615,6 +619,7 @@ server.listen(PORT, () => {
   console.log(`Server is running on port ${PORT}`);
 });
 
-// Scheduled reading of the RFQ mailbox (off unless EMAIL_INTAKE_ENABLED=true)
+// Scheduled reading of the RFQ mailbox and the thank-you emails (on/off on the
+// Enquiry Automation page; default EMAIL_INTAKE_ENABLED)
 const { startEmailIntake } = require("./FeasibilityAutomation/intake/intakeScheduler");
 startEmailIntake().catch((err) => console.error("[email-intake] failed to start:", err.message));

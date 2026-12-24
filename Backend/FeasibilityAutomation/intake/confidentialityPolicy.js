@@ -13,7 +13,8 @@
 // The word "confidential" in the body is deliberately NOT used: most email
 // footers contain it ("this e-mail may contain confidential information...").
 //
-// Extra domains and keywords can be added through env vars (comma separated):
+// Extra domains and keywords are added on the Enquiry Automation page; until it is
+// saved, these env vars (comma separated) are used:
 //   RESTRICTED_DOMAINS=example.gov.in,another.com
 //   RESTRICTED_KEYWORDS=Project X,Some Customer
 
@@ -53,11 +54,11 @@ const CONFIDENTIAL_CATEGORY = /^confidential$/i;
 const SUBJECT_MARKER = /\[\s*(confidential|restricted|no[\s-]?ai)\s*\]/i;
 const LABEL_WORDS = /confidential|restricted|secret|private/i;
 
-const fromEnv = (name) =>
-  (process.env[name] || "")
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
+// Extra domains / keywords: Enquiry Automation page (defaults: the env vars above)
+const fromSettings = (key) => {
+  const { current, listOf } = require("../automation/settings");
+  return listOf(current()[key]);
+};
 
 const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -88,8 +89,8 @@ const checkConfidential = ({ markers = [], texts = [] }) => {
   }
 
   const all = texts.filter(Boolean).join("\n");
-  const domains = [...RESTRICTED_DOMAINS, ...fromEnv("RESTRICTED_DOMAINS")];
-  const keywords = [...RESTRICTED_KEYWORDS, ...fromEnv("RESTRICTED_KEYWORDS")];
+  const domains = [...RESTRICTED_DOMAINS, ...fromSettings("restricted_domains")];
+  const keywords = [...RESTRICTED_KEYWORDS, ...fromSettings("restricted_keywords")];
 
   for (const d of domains) {
     // matches user@hal-india.co.in and user@sub.hal-india.co.in
@@ -104,4 +105,12 @@ const checkConfidential = ({ markers = [], texts = [] }) => {
   return { confidential: reasons.length > 0, reasons: [...new Set(reasons)] };
 };
 
-module.exports = { checkConfidential };
+//Is the sender itself a restricted customer (HAL, BEL, DRDO ... or a domain added on the page)?
+const isRestrictedSender = (address) => {
+  const domain = String(address || "").trim().toLowerCase().split("@")[1] || "";
+  return [...RESTRICTED_DOMAINS, ...fromSettings("restricted_domains")]
+    .map((d) => d.toLowerCase())
+    .some((d) => domain === d || domain.endsWith(`.${d}`));
+};
+
+module.exports = { checkConfidential, isRestrictedSender };
