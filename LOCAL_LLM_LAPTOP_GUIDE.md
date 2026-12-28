@@ -4,7 +4,7 @@ This guide turns a PC with an NVIDIA card into an AI server and connects Lab Bee
 
 **Using the RTX 5090 PC (Ubuntu)?** Go straight to [Part 4](#part-4-the-rtx-5090-pc-ubuntu-first-for-dev-then-for-live-lab-bee). It says which earlier steps to use.
 
-Related documents: [LOCAL_LLM_SERVER_GUIDE.md](LOCAL_LLM_SERVER_GUIDE.md) covers the model already running on the Lab Bee server, and [LOCAL_AI_PROGRESS.md](LOCAL_AI_PROGRESS.md) covers overall status.
+Related documents: [LOCAL_LLM_SERVER_GUIDE.md](LOCAL_LLM_SERVER_GUIDE.md) covers the small model that ran on the Lab Bee server until 28 Dec 2026 (removed), and [LOCAL_AI_PROGRESS.md](LOCAL_AI_PROGRESS.md) covers overall status.
 
 **Already set up?** Go to [Start it again (daily use)](#start-it-again-daily-use).
 
@@ -398,9 +398,9 @@ The SERVER cannot reach into your office network, so the GPU PC opens an **SSH t
 - everything is encrypted;
 - on the SERVER, the model appears at `127.0.0.1:8082`, which the internet cannot reach.
 
-The SERVER's own model stays on port 8081, so you can go back at any time.
+The SERVER's own small model was removed on 28 Dec 2026, so there is no model on the SERVER to go back to.
 
-**Know this before you start:** when the GPU PC is off, asleep or without internet, live Ask Lab Bee shows **Offline**. It does not switch to the SERVER's model by itself. The rest of Lab Bee is not affected.
+**Know this before you start:** when the GPU PC is off, asleep or without internet, live Ask Lab Bee shows **Offline**. The rest of Lab Bee is not affected.
 
 ## 11. Create a key on the GPU PC
 
@@ -536,9 +536,9 @@ pm2 restart labbee --update-env
 
 Don't commit `.env.production`. Open Ask Lab Bee on the live site: it should show **Online · Qwen3.5-4B-Q4_K_M**.
 
-## 15. Go back to the SERVER's own model
+## 15. Stop using the GPU PC
 
-Remove the `LOCAL_LLM_URL` line, run `pm2 restart labbee --update-env`, and check that the old model is running with `systemctl is-active llm-chat`. Lab Bee is then exactly as before.
+Remove the `LOCAL_LLM_URL` line and run `pm2 restart labbee --update-env`. Ask Lab Bee then shows Offline and new emails wait, because the SERVER has no model of its own any more (removed on 28 Dec 2026).
 
 ### Dev after Part 3
 
@@ -562,7 +562,7 @@ Steps 20-21   DEV:   Dev Lab Bee (DEV PC) -> 127.0.0.1:8083 ==SSH==> AI PC :8081
 
 Steps 22-24   LIVE:                             +-- 127.0.0.1:8084 ==SSH==> AI PC   (RTX 5090, Qwen3.8-27B or Qwen4)
                       Lab Bee (SERVER) ---------+-- 127.0.0.1:8082 ==SSH==> GPU PC  (4 GB laptop, Qwen3.5-4B)
-                      `labbee-ai` chooses       +-- 127.0.0.1:8081 -------> the SERVER's own small model
+                      `labbee-ai` chooses
 ```
 
 You don't need Parts 1 to 3 first. The laptop is optional.
@@ -921,21 +921,21 @@ Run the two checks on the SERVER again. Then restart the AI PC and, without logg
 ```bash
 cat > /usr/local/bin/labbee-ai <<'EOS'
 #!/usr/bin/env bash
-# Which AI does Lab Bee use?   labbee-ai status | pc | laptop | server
+# Which AI does Lab Bee use?   labbee-ai status | pc | laptop
 set -euo pipefail
 ENV_FILE="${ENV_FILE:-/root/Lab_Bee_React/Backend/.env.production}"
-port() { case "$1" in pc) echo 8084 ;; laptop) echo 8082 ;; server) echo 8081 ;; esac; }
+port() { case "$1" in pc) echo 8084 ;; laptop) echo 8082 ;; esac; }
 health() { curl -fs -m 5 "http://127.0.0.1:$1/health" >/dev/null 2>&1; }
 model() { curl -fs -m 5 "http://127.0.0.1:$1/v1/models" | grep -o '"id":"[^"]*"' | head -1 | cut -d'"' -f4; }
 
 case "${1:-status}" in
   status)
-    for n in pc laptop server; do
+    for n in pc laptop; do
       p=$(port $n); if health "$p"; then echo "$n (port $p): online, $(model "$p")"; else echo "$n (port $p): offline"; fi
     done
-    echo "Lab Bee uses: $(grep -E '^LOCAL_LLM_URL=' "$ENV_FILE" || echo 'http://127.0.0.1:8081 (default)')"
+    echo "Lab Bee uses: $(grep -E '^LOCAL_LLM_URL=' "$ENV_FILE" || echo 'none chosen yet')"
     ;;
-  pc | laptop | server)
+  pc | laptop)
     p=$(port "$1")
     health "$p" || { echo "$1 is offline (port $p). Nothing changed."; exit 1; }
     cp -p "$ENV_FILE" /root/env.production.backup
@@ -947,7 +947,7 @@ case "${1:-status}" in
     pm2 restart labbee --update-env >/dev/null
     echo "Lab Bee now uses: $1, $(model "$p")"
     ;;
-  *) echo "Use: labbee-ai status | pc | laptop | server"; exit 1 ;;
+  *) echo "Use: labbee-ai status | pc | laptop"; exit 1 ;;
 esac
 EOS
 chmod +x /usr/local/bin/labbee-ai
@@ -960,7 +960,6 @@ Then:
 | `labbee-ai status` | Shows which AIs are online, and which one Lab Bee uses |
 | `labbee-ai pc` | Use the RTX 5090 PC |
 | `labbee-ai laptop` | Use the 4 GB laptop |
-| `labbee-ai server` | Use the SERVER's own small model (slow and weaker; email reading needs its context raised to 16,384) |
 
 It refuses to switch to an AI that is offline. Switching restarts Lab Bee, which takes a few seconds. Lab Bee does **not** switch by itself: if the chosen PC goes off, emails wait and are read when it is back.
 
@@ -1083,7 +1082,7 @@ sudo systemctl daemon-reload
 rm -rf ~/llm ~/.ssh/labbee_tunnel ~/.ssh/labbee_tunnel.pub
 ```
 
-**SERVER** (only if you did Part 3 or step 22; first run `labbee-ai server`, or do step 15):
+**SERVER** (only if you did Part 3 or step 22; first do step 15):
 
 ```bash
 rm /etc/ssh/sshd_config.d/60-llmtunnel.conf && sshd -t && systemctl reload ssh

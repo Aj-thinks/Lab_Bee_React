@@ -1,5 +1,7 @@
 # Local LLM on the Lab Bee server: install, load, run
 
+> **Removed on 28 Dec 2026.** The model, its service `llm-chat` and `/opt/llm` are no longer on the server (section 13; the swap was kept). The live site will use the RTX 5090 PC: see [LOCAL_LLM_LAPTOP_GUIDE.md](LOCAL_LLM_LAPTOP_GUIDE.md), Part 4. This guide is kept only for installing it again.
+
 This guide replaces `LOCAL_LLM_STEP1_SERVER.md` and adds what we learned since.  
 Progress and pending work are in [LOCAL_AI_PROGRESS.md](LOCAL_AI_PROGRESS.md).
 
