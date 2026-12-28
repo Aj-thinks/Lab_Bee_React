@@ -8,11 +8,7 @@ import {
   Button,
   Chip,
   CircularProgress,
-  FormControl,
   IconButton,
-  InputLabel,
-  MenuItem,
-  Select,
   Tab,
   Tabs,
   Tooltip,
@@ -30,11 +26,12 @@ import FileDownloadIcon from "@mui/icons-material/FileDownload";
 import { toast } from "react-toastify";
 import { serverBaseAddress } from "../Pages/APIPage";
 import SearchBar from "../common/SearchBar";
-import DateRangeFilter from "../common/DateRangeFilter";
+import PeriodFilter, { ALL_TIME } from "../common/PeriodFilter";
 import RfqRequestDetails from "./RfqRequestDetails";
 import StageTrack from "./StageTrack";
+import { StageChip, StageLegend, countStages, stageRowClass, stageRowsSx } from "./stageColors";
 import { downloadEnquiriesExcel } from "./enquiryExport";
-import { STAGES, VIEWS, MONTHS, SERVICE_LABELS, lateness, rupees, rfqReference, formatDateTime, receivedOf, inPeriod, periodDates } from "./rfqInboxHelpers";
+import { STAGES, VIEWS, SERVICE_LABELS, lateness, rupees, rfqReference, formatDateTime, receivedOf, inPeriod, periodDates } from "./rfqInboxHelpers";
 
 const REFRESH_MS = 60 * 1000;
 
@@ -48,9 +45,9 @@ export default function RfqInbox() {
   const [view, setView] = useState("mine");
   const [searchText, setSearchText] = useState("");
   // Period (on the date received): year / month, or a date range (which takes over)
-  const [year, setYear] = useState("all");
-  const [month, setMonth] = useState("all");
-  const [range, setRange] = useState(null);
+  const [period, setPeriod] = useState(ALL_TIME);
+  const { year, range } = period;
+  const [stage, setStage] = useState(null); // the stage chosen in the colour legend
   const navigate = useNavigate();
   const [openId, setOpenId] = useState(null);
   const [exporting, setExporting] = useState(false);
@@ -70,7 +67,7 @@ export default function RfqInbox() {
   const exportExcel = async () => {
     setExporting(true);
     try {
-      const n = await downloadEnquiriesExcel(periodDates({ year, month, range }));
+      const n = await downloadEnquiriesExcel(periodDates(period));
       toast.success(`Exported ${n} enquiries`);
     } catch (err) {
       toast.error(err.response?.data?.error || "Export failed");
@@ -102,13 +99,13 @@ export default function RfqInbox() {
   }, []);
 
   const years = useMemo(() => [...new Set(rows.map((r) => moment(receivedOf(r)).year()))].sort((a, b) => b - a), [rows]);
-  const periodRows = useMemo(() => rows.filter((r) => inPeriod(r, { year, month, range })), [rows, year, month, range]);
+  const periodRows = useMemo(() => rows.filter((r) => inPeriod(r, period)), [rows, period]);
   const counts = useMemo(
     () => Object.fromEntries(VIEWS.map((v) => [v.key, periodRows.filter(v.test).length])),
     [periodRows],
   );
 
-  const visibleRows = useMemo(() => {
+  const foundRows = useMemo(() => {
     const test = VIEWS.find((v) => v.key === view)?.test || (() => true);
     const q = searchText.trim().toLowerCase();
     return periodRows.filter(test).filter(
@@ -119,6 +116,7 @@ export default function RfqInbox() {
           .some((v) => v.toLowerCase().includes(q)),
     );
   }, [periodRows, view, searchText]);
+  const visibleRows = useMemo(() => (stage ? foundRows.filter((r) => r.stage === stage) : foundRows), [foundRows, stage]);
 
   const columns = [
     {
@@ -214,7 +212,7 @@ export default function RfqInbox() {
         return (
           <Box py={0.5}>
             <Box display="flex" gap={0.5} alignItems="center">
-              <Chip size="small" label={params.value} color={STAGES[r.stage]?.color || "default"} />
+              <StageChip stage={r.stage} />
               {r.quote_requested === 1 && !STAGES[r.stage]?.closed && (
                 <Tooltip title="The customer asked for a quote">
                   <RequestQuoteIcon fontSize="small" color="action" />
@@ -369,49 +367,24 @@ export default function RfqInbox() {
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
 
       {/* Period: year / month or a date range */}
-      <Box mb={1} display="flex" alignItems="center" gap={1.5} flexWrap="wrap">
-        <FormControl size="small" sx={{ minWidth: 120 }} disabled={!!range}>
-          <InputLabel>Year</InputLabel>
-          <Select
-            label="Year"
-            value={year}
-            onChange={(e) => {
-              setYear(e.target.value);
-              if (e.target.value === "all") setMonth("all");
-            }}
-          >
-            <MenuItem value="all">All years</MenuItem>
-            {years.map((y) => (
-              <MenuItem key={y} value={y}>
-                {y}
-              </MenuItem>
-            ))}
-          </Select>
-        </FormControl>
-        <FormControl size="small" sx={{ minWidth: 140 }} disabled={!!range || year === "all"}>
-          <InputLabel>Month</InputLabel>
-          <Select label="Month" value={month} onChange={(e) => setMonth(e.target.value)}>
-            <MenuItem value="all">All months</MenuItem>
-            {MONTHS.map((m, i) => (
-              <MenuItem key={m} value={i + 1}>
-                {m}
-              </MenuItem>
-            ))}
-          </Select>
-        </FormControl>
-        <DateRangeFilter onClickDateRangeSelectDoneButton={(r) => setRange(r || null)} onClickDateRangeSelectClearButton={() => setRange(null)} />
-        {(year !== "all" || range) && (
-          <Typography variant="caption" color="text.secondary">
-            {periodRows.length} of {rows.length} enquiries (by date received){range ? "; the date range is used instead of year / month" : ""}
-          </Typography>
-        )}
+      <Box mb={1}>
+        <PeriodFilter value={period} years={years} onChange={setPeriod}>
+          {(year !== "all" || range) && (
+            <Typography variant="caption" color="text.secondary">
+              {periodRows.length} of {rows.length} enquiries (by date received){range ? "; the date range is used instead of year / month" : ""}
+            </Typography>
+          )}
+        </PeriodFilter>
       </Box>
 
       {/* Views and search */}
       <Box mb={1.5} display="flex" alignItems="center" justifyContent="space-between" gap={1} flexWrap="wrap">
         <Tabs
           value={view}
-          onChange={(_, v) => setView(v)}
+          onChange={(_, v) => {
+            setView(v);
+            setStage(null);
+          }}
           variant="scrollable"
           scrollButtons="auto"
           sx={{ minHeight: 40, "& .MuiTab-root": { minHeight: 40, textTransform: "none", px: 1.5 } }}
@@ -439,6 +412,9 @@ export default function RfqInbox() {
         </Box>
       </Box>
 
+      {/* What the row colours mean; a click shows one stage */}
+      <StageLegend counts={countStages(foundRows, (r) => r.stage)} value={stage} onChange={setStage} />
+
       {/* Table */}
       <Box
         sx={{
@@ -462,6 +438,7 @@ export default function RfqInbox() {
             rows={visibleRows}
             columns={columns}
             getRowHeight={() => "auto"}
+            getRowClassName={(params) => stageRowClass(params.row.stage)}
             pageSizeOptions={[25, 50, 100]}
             initialState={{
               pagination: { paginationModel: { pageSize: 25 } },
@@ -470,7 +447,7 @@ export default function RfqInbox() {
             disableRowSelectionOnClick
             onRowClick={(params) => setOpenId(params.row.id)}
             localeText={{ noRowsLabel: view === "mine" ? "Nothing waiting for you" : "No enquiries" }}
-            sx={{ "& .MuiDataGrid-cell": { fontSize: "13px", display: "flex", alignItems: "center" } }}
+            sx={{ "& .MuiDataGrid-cell": { fontSize: "13px", display: "flex", alignItems: "center" }, ...stageRowsSx }}
           />
         )}
       </Box>

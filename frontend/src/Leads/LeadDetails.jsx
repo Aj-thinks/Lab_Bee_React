@@ -25,7 +25,9 @@ import {
 } from "@mui/material";
 import CloseIcon from "@mui/icons-material/Close";
 import { rupees } from "../test_feasibility_automation/rfqInboxHelpers";
-import { HEADING, LEADS_API, METHODS, dateText, errorOf, nameOf, statusOf, today } from "./leadHelpers";
+import { StageChip } from "../test_feasibility_automation/stageColors";
+import reasonItems from "../common/reasonItems";
+import { HEADING, LEADS_API, METHODS, dateText, errorOf, isFree, nameOf, stageLabel, stageOf, today, workingDay } from "./leadHelpers";
 
 const EVENTS = {
   created: () => "Lead received",
@@ -51,7 +53,15 @@ const eventText = (e) => {
   return ["followup", "followup_note"].includes(e.action) ? followUpText(data) : (EVENTS[e.action] || (() => e.action))(data);
 };
 
-const EMPTY = { method: "call", note: "", next_followup_at: "", won_value: "", reason: "" };
+// The next follow-up is filled in, so that an open lead comes back every working day until
+// the customer decides or a later date is chosen
+const emptyForm = () => ({ method: "call", note: "", next_followup_at: workingDay(1), won_value: "", reason: "" });
+const QUICK_DATES = [
+  ["Next working day", 1],
+  ["In 3 days", 3],
+  ["In a week", 7],
+  ["In a month", 30],
+];
 
 const Info = ({ label, children }) => (
   <Grid item xs={12} sm={6}>
@@ -65,16 +75,20 @@ const Info = ({ label, children }) => (
 );
 
 /** One lead: details, log a follow-up or the result, and everything that happened. */
-export default function LeadDetails({ lead, people, lostReasons, canDelete, canOpenEnquiry, onClose, onChanged, onEdit }) {
+export default function LeadDetails({ lead, people, lostReasons, capabilityReasons, capabilityGaps, userId, isAdmin, canOpenEnquiry, onClose, onChanged, onEdit }) {
   const [events, setEvents] = useState([]);
   const [action, setAction] = useState("followup");
-  const [form, setForm] = useState(EMPTY);
+  const [form, setForm] = useState(emptyForm);
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   const { key, kind, id } = lead;
   const url = `${LEADS_API}/${kind}/${id}`;
   const open = lead.status === "open";
+  const canDelete = isAdmin || lead.created_by === userId;
+
+  // Given to someone else, the lead can leave this person's list
+  const setOwner = (ownerId) => run(axios.put(`${url}/owner`, { owner_id: ownerId }), "Saved", (d) => (d.visible ? loadHistory() : onClose()));
 
   const loadHistory = useCallback(() => {
     axios
@@ -86,7 +100,7 @@ export default function LeadDetails({ lead, people, lostReasons, canDelete, canO
   useEffect(() => {
     setEvents([]);
     setAction("followup");
-    setForm(EMPTY);
+    setForm(emptyForm());
     setConfirmDelete(false);
     loadHistory();
   }, [key, loadHistory]);
@@ -96,11 +110,11 @@ export default function LeadDetails({ lead, people, lostReasons, canDelete, canO
   const run = (call, message, after = loadHistory) => {
     setBusy(true);
     call
-      .then(() => {
+      .then((res) => {
         toast.success(message);
-        setForm(EMPTY);
+        setForm(emptyForm());
         setAction("followup");
-        after();
+        after(res.data);
         onChanged();
       })
       .catch((err) => toast.error(errorOf(err, "Could not save")))
@@ -110,14 +124,13 @@ export default function LeadDetails({ lead, people, lostReasons, canDelete, canO
   const SAVED = { followup: "Follow-up saved", won: "Marked as converted", lost: "Marked as not converted", not_enquiry: "Removed from the leads", reopen: "Lead reopened" };
   const submit = (name) => run(axios.post(`${url}/${name}`, form), SAVED[name], name === "not_enquiry" ? onClose : loadHistory);
 
-  const noteNeeded = action === "followup" || (action === "lost" && ["Other", "Capability"].includes(form.reason));
+  const noteNeeded = action === "followup" || (action === "lost" && ["Other", ...capabilityGaps].includes(form.reason));
   const ready = (!noteNeeded || form.note.trim()) && (action !== "lost" || form.reason);
-  const status = statusOf(lead);
 
   return (
     <Dialog open onClose={onClose} maxWidth="md" fullWidth>
       <DialogTitle sx={{ color: HEADING, pr: 6, textAlign: "left" }}>
-        {nameOf(lead)} <Chip size="small" label={status.text} color={status.color} sx={{ ml: 1 }} />
+        {nameOf(lead)} <StageChip stage={stageOf(lead)} label={stageLabel(lead)} sx={{ ml: 1 }} />
         <IconButton aria-label="Close" onClick={onClose} sx={{ position: "absolute", right: 8, top: 8 }}>
           <CloseIcon />
         </IconButton>
@@ -154,7 +167,7 @@ export default function LeadDetails({ lead, people, lostReasons, canDelete, canO
               value={people.some((p) => p.id === lead.owner_id) ? lead.owner_id : ""}
               helperText={lead.owner_id && !people.some((p) => p.id === lead.owner_id) ? `Now: ${lead.owner_name}` : ""}
               disabled={busy}
-              onChange={(e) => run(axios.put(`${url}/owner`, { owner_id: e.target.value }), "Saved")}
+              onChange={(e) => setOwner(e.target.value)}
             >
               {people.map((p) => (
                 <MenuItem key={p.id} value={p.id}>
@@ -162,6 +175,11 @@ export default function LeadDetails({ lead, people, lostReasons, canDelete, canO
                 </MenuItem>
               ))}
             </TextField>
+            {isFree(lead) && people.some((p) => p.id === userId) && (
+              <Button size="small" variant="contained" sx={{ mt: 1 }} disabled={busy} onClick={() => setOwner(userId)}>
+                Take it
+              </Button>
+            )}
           </Grid>
         </Grid>
 
@@ -201,7 +219,19 @@ export default function LeadDetails({ lead, people, lostReasons, canDelete, canO
                     </TextField>
                   </Grid>
                   <Grid item xs={12} sm={6}>
-                    <TextField type="date" label="Next follow-up" {...field("next_followup_at")} InputLabelProps={{ shrink: true }} inputProps={{ min: today() }} />
+                    <TextField type="date" label="Next follow-up" {...field("next_followup_at")} InputLabelProps={{ shrink: true }} inputProps={{ min: today() }} helperText={form.next_followup_at ? "" : "Without a date it stays in Today's work"} />
+                    <Stack direction="row" gap={0.5} mt={0.75} flexWrap="wrap">
+                      {QUICK_DATES.map(([label, days]) => (
+                        <Chip
+                          key={label}
+                          size="small"
+                          label={label}
+                          variant={form.next_followup_at === workingDay(days) ? "filled" : "outlined"}
+                          color="primary"
+                          onClick={() => setForm((f) => ({ ...f, next_followup_at: workingDay(days) }))}
+                        />
+                      ))}
+                    </Stack>
                   </Grid>
                 </>
               )}
@@ -213,16 +243,12 @@ export default function LeadDetails({ lead, people, lostReasons, canDelete, canO
               {action === "lost" && (
                 <Grid item xs={12} sm={6}>
                   <TextField select required label="Reason" {...field("reason")}>
-                    {lostReasons.map((r) => (
-                      <MenuItem key={r} value={r}>
-                        {r}
-                      </MenuItem>
-                    ))}
+                    {reasonItems(lostReasons, capabilityReasons)}
                   </TextField>
                 </Grid>
               )}
               <Grid item xs={12}>
-                <TextField multiline minRows={2} required={noteNeeded} label={action === "followup" ? "What was discussed" : "Note"} {...field("note")} />
+                <TextField multiline minRows={2} required={noteNeeded} label={action === "followup" ? "What was discussed" : action === "lost" && capabilityGaps.includes(form.reason) ? "What the customer needed that we can't do" : "Note"} {...field("note")} />
               </Grid>
             </Grid>
             <Box>

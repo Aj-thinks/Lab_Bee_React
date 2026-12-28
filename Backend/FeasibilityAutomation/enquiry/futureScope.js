@@ -106,8 +106,8 @@ async function clearForRecheck(requestId) {
 }
 
 /** A quote lost on capability: what the customer needed that we can't do */
-const recordLost = (request, requirement, userId) =>
-  recordItems(request, [{ requirement: text(requirement, 500), reason: LOST_REASON, detail: "" }], { userId, source: "lost" });
+const recordLost = (request, requirement, userId, detail = "") =>
+  recordItems(request, [{ requirement: text(requirement, 500), reason: LOST_REASON, detail }], { userId, source: "lost" });
 
 const SELECT = `
   SELECT f.*, fr.rfq_number, fr.stage AS enquiry_stage, fr.quote_value, u.name AS created_by_name, r.name AS reviewed_by_name,

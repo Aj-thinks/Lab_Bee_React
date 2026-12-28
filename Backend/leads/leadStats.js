@@ -29,12 +29,14 @@ function leadStats({ leads, followups, team, salesDepartments, from, to, today =
   const won = leads.filter((l) => l.status === "won" && inPeriod(l.closed_at));
   const lost = leads.filter((l) => l.status === "lost" && inPeriod(l.closed_at));
   const open = leads.filter((l) => l.status === "open");
+  const todayUps = followups.filter((f) => known.has(f.key) && day(f.created_at) === today);
   const overdue = open.filter((l) => l.next_date && l.next_date < today);
 
   const row = (person, match, by) => ({
     ...person,
     captured: captured.filter((l) => l.created_by && by(l.created_by)).length,
     followups: ups.filter((f) => by(f.user_id)).length,
+    followups_today: todayUps.filter((f) => by(f.user_id)).length,
     leads_followed: new Set(ups.filter((f) => by(f.user_id)).map((f) => f.key)).size,
     converted: won.filter(match).length,
     not_converted: lost.filter(match).length,
@@ -49,7 +51,7 @@ function leadStats({ leads, followups, team, salesDepartments, from, to, today =
       ...row({ id: u.id, name: u.name, department: u.department }, (l) => l.owner_id === u.id, (id) => id === u.id),
     }))
     // Marketing and Accounts always show, others only if they did something
-    .filter((p) => p.sales || p.captured || p.followups || p.converted || p.not_converted || p.open)
+    .filter((p) => p.sales || p.captured || p.followups || p.followups_today || p.converted || p.not_converted || p.open)
     .map(({ sales, ...p }) => p)
     .sort((a, b) => b.converted - a.converted || b.followups - a.followups || b.captured - a.captured || a.name.localeCompare(b.name));
   const nobody = row({ id: null, name: "Nobody yet", department: "" }, (l) => !l.owner_id, () => false);
@@ -84,7 +86,7 @@ function leadStats({ leads, followups, team, salesDepartments, from, to, today =
       rate: rate(won.length, lost.length),
       value: sum(won),
     },
-    now: { open: open.length, never_followed: open.filter((l) => !l.followups).length, overdue: overdue.length },
+    now: { open: open.length, never_followed: open.filter((l) => !l.followups).length, overdue: overdue.length, followups_today: todayUps.length },
     people: nobody.open || nobody.converted || nobody.not_converted ? [...people, nobody] : people,
     reasons: countBy(lost, "reason"),
     sources,

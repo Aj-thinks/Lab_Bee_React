@@ -33,6 +33,9 @@ const MENU_KEYS = [
 ];
 const MENU_GROUPS = ["general", "sales", "ts1", "ts2", "setup", "projects", "admin"];
 const ENQUIRY_SCOPES = ["all", "TS1", "TS2", "none"];
+// Whose quotations and leads the people of a department see: their own, those of everyone in
+// their department, or everyone's
+const SALES_SCOPES = ["own", "department", "all"];
 
 const ADMIN_DEPARTMENT = "Administration";
 
@@ -72,6 +75,7 @@ async function ensureTables() {
       is_admin          TINYINT(1) NOT NULL DEFAULT 0,
       enquiry_scope     VARCHAR(10) NOT NULL DEFAULT 'none',
       can_create_quotes TINYINT(1) NOT NULL DEFAULT 0,
+      sales_scope       VARCHAR(20) NOT NULL DEFAULT 'own',
       home_group        VARCHAR(20) DEFAULT NULL,
       sort_order        INT DEFAULT NULL,
       updated_by        INT DEFAULT NULL,
@@ -101,6 +105,8 @@ async function ensureTables() {
       menu_key     VARCHAR(50) NOT NULL,
       PRIMARY KEY (subject_type, subject_id, menu_key)
     )`);
+  const [scopeColumn] = await query("SHOW COLUMNS FROM labbee_departments LIKE 'sales_scope'");
+  if (!scopeColumn) await query("ALTER TABLE labbee_departments ADD COLUMN sales_scope VARCHAR(20) NOT NULL DEFAULT 'own'");
   await seed();
   await grantNewMenus();
 }
@@ -174,7 +180,7 @@ async function seed() {
 // ---- Access of a user -------------------------------------------------------
 
 /**
- * @returns {Promise<null | {user, department, role, isAdmin, menus: string[], enquiryScope, canCreateQuotes, homeGroup}>}
+ * @returns {Promise<null | {user, department, role, isAdmin, menus: string[], enquiryScope, salesScope, canCreateQuotes, homeGroup}>}
  *   null when the user does not exist or is disabled
  */
 async function accessOf(userId) {
@@ -200,6 +206,7 @@ async function accessOf(userId) {
     isAdmin,
     menus,
     enquiryScope: isAdmin ? "all" : dept?.enquiry_scope || "none",
+    salesScope: isAdmin ? "all" : dept?.sales_scope || "own",
     canCreateQuotes: isAdmin || !!dept?.can_create_quotes,
     homeGroup: dept?.home_group || null,
   };
@@ -228,6 +235,19 @@ function enquiryFilter(access, alias = "fr") {
   };
 }
 
+// ---- Quotations and leads --------------------------------------------------------
+
+/**
+ * The people whose quotations and leads this user sees, as [{id, name}] (always with the
+ * user), or null for everyone's. Disabled users count, so the work of someone who left stays.
+ */
+async function salesPeople(access) {
+  if (access.salesScope === "all") return null;
+  const me = { id: access.user.id, name: access.user.name };
+  if (access.salesScope !== "department" || !access.department) return [me];
+  return query("SELECT id, name FROM labbee_users WHERE department = ? OR id = ?", [access.department, me.id]);
+}
+
 // ---- Editing (Administration only) ---------------------------------------------
 
 const clean = (v, max) => String(v ?? "").trim().replace(/\s+/g, " ").slice(0, max);
@@ -252,6 +272,7 @@ async function config() {
     menuKeys: MENU_KEYS,
     menuGroups: MENU_GROUPS,
     enquiryScopes: ENQUIRY_SCOPES,
+    salesScopes: SALES_SCOPES,
     departments: departments.map((d) => ({
       ...d,
       is_system: !!d.is_system,
@@ -278,7 +299,7 @@ async function departmentById(id) {
   return d;
 }
 
-/** Add (no id) or change a department. body: {name, description, enquiry_scope, can_create_quotes, home_group, menus} */
+/** Add (no id) or change a department. body: {name, description, enquiry_scope, sales_scope, can_create_quotes, home_group, menus} */
 async function saveDepartment(id, body, by) {
   const old = id ? await departmentById(id) : null;
   const row = {};
@@ -294,6 +315,10 @@ async function saveDepartment(id, body, by) {
     if (!ENQUIRY_SCOPES.includes(body.enquiry_scope)) throw fail(400, "Enquiries seen must be all, TS1, TS2 or none");
     row.enquiry_scope = body.enquiry_scope;
   }
+  if ("sales_scope" in body) {
+    if (!SALES_SCOPES.includes(body.sales_scope)) throw fail(400, "Quotations and leads seen must be own, department or all");
+    row.sales_scope = body.sales_scope;
+  }
   if ("can_create_quotes" in body) row.can_create_quotes = body.can_create_quotes ? 1 : 0;
   if ("home_group" in body) {
     if (body.home_group && !MENU_GROUPS.includes(body.home_group)) throw fail(400, "Unknown menu group");
@@ -302,6 +327,7 @@ async function saveDepartment(id, body, by) {
   if (old?.is_admin) {
     // Administration always sees everything; keep it that way so nobody is locked out
     delete row.enquiry_scope;
+    delete row.sales_scope;
     delete row.can_create_quotes;
   }
   row.updated_by = by;
@@ -389,6 +415,7 @@ module.exports = {
   accessOf,
   canSeeEnquiry,
   enquiryFilter,
+  salesPeople,
   config,
   saveDepartment,
   deleteDepartment,

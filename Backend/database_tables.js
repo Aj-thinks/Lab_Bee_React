@@ -169,6 +169,7 @@ function createBEAQuotationsTable() {
             total_amount VARCHAR(255),
             total_taxable_amount_in_words VARCHAR(1000),
             quote_created_by VARCHAR(255),
+            quote_created_by_id INT DEFAULT NULL,
             PRIMARY KEY (id)
         )`;
 

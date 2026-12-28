@@ -185,7 +185,7 @@ export default function Quotation() {
 
         setExistingQuoteId(result.data[0].quotation_ids);
       })
-      .catch(() => toast.error("The quotation could not be loaded. Go back and try again."));
+      .catch((err) => toast.error(err.response?.data?.error || "The quotation could not be loaded. Go back and try again."));
     }
 
     //Fetch companyIds from the table in order to autofill the data:

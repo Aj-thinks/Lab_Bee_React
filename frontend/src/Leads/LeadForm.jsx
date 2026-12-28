@@ -110,8 +110,16 @@ export default function LeadForm({ open, lead, people, sources, userId, onClose,
             There is already an open lead for this customer:
             {similar.map((s) => (
               <div key={s.key}>
-                <b>{s.company || s.person}</b> - {s.source}, {dateText(s.received)}
-                {s.owner_name ? `, handled by ${s.owner_name}` : ""}
+                {s.other ? (
+                  <>
+                    <b>{s.owner_name || "Someone else"}</b> already handles this customer. Talk to them first.
+                  </>
+                ) : (
+                  <>
+                    <b>{s.company || s.person}</b> - {s.source}, {dateText(s.received)}
+                    {s.owner_name ? `, handled by ${s.owner_name}` : ""}
+                  </>
+                )}
               </div>
             ))}
             Add this one only if it is a different requirement.

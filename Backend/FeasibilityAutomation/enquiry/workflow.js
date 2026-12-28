@@ -42,7 +42,12 @@ const TESTING = { TS1: "TS1 Testing", TS2: "TS2 Testing" };
 const SERVICES_TEAM = "SERVICES";
 
 const FEASIBILITY_RESULTS = { feasible: "Feasible", partly_feasible: "Partly feasible", not_feasible: "Not feasible" };
-const LOST_REASONS = ["Price", "Timeline", "Capability", "No response", "Went to another lab", "Other"];
+// What we could not offer. The first four are gaps of the lab: what the customer needed goes
+// to the future scope register, so they need a note. (Older records may hold "Capability" or
+// "Went to another lab", which can't be chosen any more.)
+const CAPABILITY_GAPS = ["Insufficient chamber spec", "Insufficient chamber size", "Scope not available", "Chamber not available"];
+const CAPABILITY_REASONS = [...CAPABILITY_GAPS, "Lab / slot occupied"];
+const LOST_REASONS = ["Price", "Timeline", ...CAPABILITY_REASONS, "No response", "Other"];
 const CLOSE_REASONS = ["Not an enquiry", "Duplicate", "Cancelled by customer", "Other"];
 
 const { reference } = require("./rfqNumber"); // RFQ/DDMMYYYY/NN
@@ -318,16 +323,15 @@ const ACTIONS = {
     when: (r) => !regretPending(r),
     run: ({ request, user, body }) => {
       if (!LOST_REASONS.includes(body.reason)) throw fail(400, "Choose a reason");
-      // Lost on capability: what we couldn't do goes to the future scope register
-      const capability = body.reason === "Capability";
+      const capability = CAPABILITY_GAPS.includes(body.reason);
       return {
         to: "lost",
         set: { outcome_reason: body.reason, next_followup_at: null, closed_at: new Date() },
-        note: ["Other", "Capability"].includes(body.reason)
+        note: capability || body.reason === "Other"
           ? required(body.note, capability ? "What the customer needed that we can't do" : "The reason")
           : text(body.note),
         data: { reason: body.reason },
-        after: capability ? () => futureScope.recordLost(request, body.note, user.id) : null,
+        after: capability ? () => futureScope.recordLost(request, body.note, user.id, body.reason) : null,
       };
     },
   },
@@ -637,6 +641,8 @@ module.exports = {
   ACTIONS,
   FEASIBILITY_RESULTS,
   LOST_REASONS,
+  CAPABILITY_REASONS,
+  CAPABILITY_GAPS,
   CLOSE_REASONS,
   applyAction,
   startedBy,

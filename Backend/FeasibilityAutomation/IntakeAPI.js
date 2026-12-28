@@ -142,6 +142,8 @@ const intakeAPIs = (app) => {
           stages: workflow.STAGES,
           feasibilityResults: workflow.FEASIBILITY_RESULTS,
           lostReasons: workflow.LOST_REASONS,
+          capabilityReasons: workflow.CAPABILITY_REASONS,
+          capabilityGaps: workflow.CAPABILITY_GAPS,
           notFeasibleReasons: futureScope.REASONS,
           closeReasons: workflow.CLOSE_REASONS,
           defaultFollowup: workflow.addWorkingDays(new Date(), 3),

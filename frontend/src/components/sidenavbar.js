@@ -37,6 +37,7 @@ import HelpButton from "./help/HelpButton";
 import { MENU_GROUPS, visibleMenu } from "../Pages/menuCatalog";
 import Badge from "@mui/material/Badge";
 import useReportsCount from "../JC/ReportWorkflow/useReportsCount";
+import useLeadsCount from "../Leads/useLeadsCount";
 
 // ─── Layout constants ─────────────────────────────────────────────────────────
 
@@ -153,6 +154,12 @@ export default function SidenavigationBar() {
   const { loggedInUser, access } = useContext(UserContext);
   // TS1 reports waiting on this user (badge on the Reports menu)
   const reportsWaiting = useReportsCount(!!access?.menus?.includes("ts1_reports"));
+  // Leads this user has to follow up today (badge on the Leads menu item)
+  const leadsDue = useLeadsCount(!!access?.menus?.includes("sales_leads"));
+  const badges = {
+    ts1_reports: { count: reportsWaiting.count, late: !!reportsWaiting.overdue },
+    sales_leads: { count: leadsDue.due, late: !!leadsDue.overdue },
+  };
 
   const location = useLocation();
 
@@ -257,8 +264,8 @@ export default function SidenavigationBar() {
         >
           <ListItemIcon sx={iconSx}>
             <Badge
-              color={reportsWaiting.overdue ? "error" : "primary"}
-              badgeContent={item.key === "ts1_reports" ? reportsWaiting.count : 0}
+              color={badges[item.key]?.late ? "error" : "primary"}
+              badgeContent={badges[item.key]?.count || 0}
               max={99}
             >
               <GradientIcon gradientId={item.gradientId}>
@@ -343,9 +350,15 @@ export default function SidenavigationBar() {
             "&:hover": { backgroundColor: "rgba(15,108,189,0.1)" },
           }}
         >
-          <GradientIcon gradientId={group.gradientId}>
-            {group.icon}
-          </GradientIcon>
+          <Badge
+            variant="dot"
+            color={group.visibleItems.some((i) => badges[i.key]?.late) ? "error" : "primary"}
+            invisible={!group.visibleItems.some((i) => badges[i.key]?.count)}
+          >
+            <GradientIcon gradientId={group.gradientId}>
+              {group.icon}
+            </GradientIcon>
+          </Badge>
         </ListItemButton>
       </ListItem>
     </Tooltip>
@@ -518,9 +531,11 @@ export default function SidenavigationBar() {
                   key={item.i}
                   label={item.shortLabel || item.label}
                   icon={
-                    <GradientIcon gradientId={`${item.gradientId}_mob`}>
-                      {item.icon}
-                    </GradientIcon>
+                    <Badge color={badges[item.key]?.late ? "error" : "primary"} badgeContent={badges[item.key]?.count || 0} max={99}>
+                      <GradientIcon gradientId={`${item.gradientId}_mob`}>
+                        {item.icon}
+                      </GradientIcon>
+                    </Badge>
                   }
                   component={Link}
                   to={item.path}

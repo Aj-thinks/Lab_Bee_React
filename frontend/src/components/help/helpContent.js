@@ -46,15 +46,18 @@ export const PROCESS_HELP = {
 export const PAGE_HELP = {
   sales_leads: {
     title: "Leads & Follow-ups",
-    summary: "Every possible customer in one list: the leads you add yourself and the enquiries that arrive by email.",
+    summary: "Every possible customer in one list: the leads you add yourself and the enquiries that arrive by email. You see the leads you added or handle, and new enquiries nobody handles yet. Administration sees everyone's, and can let a department see the leads and quotations of all its people, or everyone's (Users & Access, Departments).",
     sections: [
       {
         heading: "Daily use",
         points: [
-          "To follow up - open leads that need you now: the follow-up date has come, or none is set. Start here every day.",
+          "Today's work - your open leads whose follow-up date has come, or that have none. Start here every day. The number on the menu item is this list, red when something is overdue, and a reminder comes every morning except Sunday.",
+          "Not taken yet - email enquiries nobody handles yet. Click Take it to make one yours; the others then don't see it any more.",
           "Add lead - for customers found by phone, visit, reference, exhibition and so on. Email enquiries appear by themselves.",
-          "Click a lead to log a follow-up: how, what was discussed, and the next date.",
+          "Click a lead to log a follow-up: how, what was discussed, and the next date. The next working day is filled in, so the lead comes back every day until you choose a later date or the customer decides.",
           "When the customer decides, click Converted or Not converted. Not converted needs a reason.",
+          "Row colours show the stage. The stage chips above the table say which colour is which; click one to see only that stage.",
+          "Year, month or a date range limits the list by the date the lead came in, and in Converted and Not converted by the date it was decided.",
           "The first person to log a follow-up on an email enquiry handles it from then on. \"Handled by\" gives it to someone else.",
         ],
       },

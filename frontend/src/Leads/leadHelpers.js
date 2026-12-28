@@ -1,5 +1,6 @@
 import dayjs from "dayjs";
 import { serverBaseAddress } from "../Pages/APIPage";
+import { STAGES } from "../test_feasibility_automation/rfqInboxHelpers";
 
 export const LEADS_API = `${serverBaseAddress}/api/leads`;
 export const HEADING = "#003366";
@@ -7,6 +8,9 @@ export const HEADING = "#003366";
 export const errorOf = (err, fallback) => err.response?.data?.error || fallback;
 export const dateText = (d) => (d ? dayjs(d).format("DD MMM YYYY") : "–");
 export const today = () => dayjs().format("YYYY-MM-DD");
+// The search box (the dashboard's figures use the same fields, Backend/leads/LeadsAPI.js)
+export const matches = (l, search) =>
+  [l.company, l.person, l.phone, l.email, l.requirement, l.reference, l.owner_name, l.source].some((v) => String(v || "").toLowerCase().includes(search));
 export const nameOf = (l) => l.company || l.person || l.email || l.reference || "Unknown customer";
 
 export const METHODS = { call: "Phone call", email: "Email", visit: "Visit / meeting", other: "Other" };
@@ -21,11 +25,22 @@ export const followUpOf = (l) => {
   return { key: "later", text: dayjs(l.next_date).format("DD MMM"), color: "default", due: false };
 };
 
-export const statusOf = (l) =>
-  l.status === "won"
-    ? { text: "Converted", color: "success" }
-    : l.status === "lost"
-      ? { text: "Not converted", color: "error" }
-      : l.followups
-        ? { text: "Following up", color: "primary" }
-        : { text: "New", color: "info" };
+// A new enquiry that nobody in sales handles yet
+export const isFree = (l) => l.kind === "email" && l.status === "open" && !l.owner_id;
+
+// The stage of a lead, as a stage of the enquiry workflow (STAGES), so that both tables use the
+// same colours. A lead added by hand is new, in follow-up, or decided.
+export const STAGE_LABELS = { won: "Converted", lost: "Not converted" };
+export const stageOf = (l) => {
+  if (l.status !== "open") return l.status === "won" ? "won" : "lost";
+  if (l.kind === "email" && l.stage_key !== "new") return l.stage_key;
+  return l.followups ? "followup" : "new";
+};
+export const stageLabel = (l) => STAGE_LABELS[stageOf(l)] || STAGES[stageOf(l)]?.label || l.stage;
+
+// The next working day (Monday to Friday), n days from today at the earliest
+export const workingDay = (n) => {
+  let d = dayjs().add(n, "day");
+  while (d.day() === 0 || d.day() === 6) d = d.add(1, "day");
+  return d.format("YYYY-MM-DD");
+};

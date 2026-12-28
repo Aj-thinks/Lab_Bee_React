@@ -591,6 +591,15 @@ const afterEmail = async (row, { plan, requestId, changes }) => {
     requestId,
     message: `${workflow.reference(req)}${req.company_name ? ` (${req.company_name})` : ""}: the customer wrote again - "${(row.subject || "").slice(0, 120)}"${told.length ? ` (${told.join(", ")})` : ""}`,
   });
+  // The person who follows up this lead (Leads & Follow-ups), when the message above is for someone else
+  if (req.lead_owner_id && req.owner_id && req.lead_owner_id !== req.owner_id) {
+    await notify({
+      userIds: [req.lead_owner_id],
+      link: `/sales_leads?open=email-${requestId}`,
+      event: "lead_notification",
+      message: `${req.company_name || workflow.reference(req)} wrote again: "${(row.subject || "").slice(0, 120)}"`,
+    });
+  }
 };
 
 //Handle every stored email not handled yet (oldest first).

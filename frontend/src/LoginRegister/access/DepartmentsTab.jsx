@@ -34,6 +34,7 @@ import { MENU_GROUPS } from "../../Pages/menuCatalog";
 import ConfirmationDialog from "../../common/ConfirmationDialog";
 
 export const SCOPE_LABELS = { all: "All enquiries", TS1: "TS1 enquiries only", TS2: "TS2 enquiries only", none: "No enquiries" };
+export const SALES_SCOPE_LABELS = { own: "Only their own", department: "Everyone's in their department", all: "Everyone's" };
 const errorOf = (err, fallback) => err?.response?.data?.error || err?.response?.data?.message || fallback;
 
 /** Add / edit a department: name, description, enquiries seen, quotes, first menu group */
@@ -43,6 +44,7 @@ function DepartmentDialog({ dept, onClose, onSaved }) {
     name: dept.name || "",
     description: dept.description || "",
     enquiry_scope: dept.enquiry_scope || "none",
+    sales_scope: dept.sales_scope || "own",
     can_create_quotes: !!dept.can_create_quotes,
     home_group: dept.home_group || "",
   });
@@ -95,6 +97,19 @@ function DepartmentDialog({ dept, onClose, onSaved }) {
               </FormControl>
               <Typography variant="caption" color="text.secondary" mt={-1.5}>
                 TS1 / TS2 only: plus enquiries whose team is not decided yet, and those assigned to the person.
+              </Typography>
+              <FormControl fullWidth>
+                <InputLabel>Quotations and leads seen</InputLabel>
+                <Select label="Quotations and leads seen" value={form.sales_scope} onChange={(e) => set("sales_scope", e.target.value)}>
+                  {Object.entries(SALES_SCOPE_LABELS).map(([k, v]) => (
+                    <MenuItem key={k} value={k}>
+                      {v}
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+              <Typography variant="caption" color="text.secondary" mt={-1.5}>
+                For people who have the Quotations or Leads menu. What they see they can also edit. Applies at once.
               </Typography>
               <FormControlLabel
                 control={<Switch checked={form.can_create_quotes} onChange={(e) => set("can_create_quotes", e.target.checked)} />}
@@ -241,6 +256,9 @@ export default function DepartmentsTab({ config, setConfig }) {
                   ) : (
                     <>
                       <Chip size="small" variant="outlined" label={SCOPE_LABELS[d.enquiry_scope] || d.enquiry_scope} />
+                      {d.menus.concat(d.roles.flatMap((r) => r.menus)).some((m) => ["quotations", "sales_leads"].includes(m)) && (
+                        <Chip size="small" variant="outlined" color="info" label={`Quotes & leads: ${(SALES_SCOPE_LABELS[d.sales_scope] || d.sales_scope).toLowerCase()}`} />
+                      )}
                       {d.can_create_quotes && <Chip size="small" color="primary" variant="outlined" label="Creates quotes" />}
                       <Chip size="small" variant="outlined" label={`${d.menus.length} menu item${d.menus.length === 1 ? "" : "s"}`} />
                     </>

@@ -21,8 +21,17 @@
   border: 1px solid black;
 }
 
+/* The dates can be typed here instead of picked below */
+.date-range-typed {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px 16px 0;
+  background: white;
+}
+
 .dateRange {
-  margin-top: 10px;
+  margin-top: 0;
   /* Adjusting the width to fit the content */
   width: fit-content;
   padding: 0;
@@ -51,7 +60,8 @@
     left: 8px;
     right: 8px;
     width: auto;
-    max-height: calc(100vh - 88px);
+    /* stays above the bottom menu, so Done and Clear can be reached */
+    max-height: calc(100vh - 160px);
     overflow-y: auto;
     background: white;
   }

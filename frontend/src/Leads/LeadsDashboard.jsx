@@ -2,19 +2,12 @@ import { useEffect, useState } from "react";
 import axios from "axios";
 import dayjs from "dayjs";
 import { toast } from "react-toastify";
-import { Box, CircularProgress, Grid, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from "@mui/material";
+import { Box, CircularProgress, Grid, Paper, Stack, Table, TableBody, TableCell, TableHead, TableRow, Typography } from "@mui/material";
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { rupees } from "../test_feasibility_automation/rfqInboxHelpers";
+import PeriodFilter, { ALL_TIME } from "../common/PeriodFilter";
+import { periodDates, rupees } from "../test_feasibility_automation/rfqInboxHelpers";
 import { HEADING, LEADS_API, errorOf } from "./leadHelpers";
 
-const f = (d) => d.format("YYYY-MM-DD");
-const PERIODS = {
-  month: { label: "This month", dates: () => ({ from: f(dayjs().startOf("month")), to: f(dayjs()) }) },
-  last: { label: "Last month", dates: () => ({ from: f(dayjs().subtract(1, "month").startOf("month")), to: f(dayjs().subtract(1, "month").endOf("month")) }) },
-  year: { label: "This year", dates: () => ({ from: f(dayjs().startOf("year")), to: f(dayjs()) }) },
-  all: { label: "All time", dates: () => ({ from: "", to: "" }) },
-  custom: { label: "Choose dates" },
-};
 const pct = (r) => (r == null ? "–" : `${r}%`);
 
 const Tile = ({ label, value, sub }) => (
@@ -54,57 +47,40 @@ const Empty = () => (
 );
 
 /** Leads of everyone, per person (Administration only; the server checks it too). */
-export default function LeadsDashboard() {
-  const [period, setPeriod] = useState("month");
-  const [dates, setDates] = useState(PERIODS.month.dates());
+export default function LeadsDashboard({ years, search }) {
+  const [period, setPeriod] = useState({ ...ALL_TIME, year: dayjs().year(), month: dayjs().month() + 1 });
   const [data, setData] = useState(null);
 
   useEffect(() => {
     let current = true;
-    axios
-      .get(`${LEADS_API}/dashboard`, { params: dates })
-      .then((res) => current && setData(res.data))
-      .catch((err) => current && toast.error(errorOf(err, "Could not load the dashboard")));
+    const load = () =>
+      axios
+        .get(`${LEADS_API}/dashboard`, { params: { ...periodDates(period), ...(search ? { q: search } : {}) } })
+        .then((res) => current && setData(res.data))
+        .catch((err) => current && toast.error(errorOf(err, "Could not load the dashboard")));
+    const timer = setTimeout(load, search ? 400 : 0); // not on every letter typed
     return () => {
       current = false;
+      clearTimeout(timer);
     };
-  }, [dates]);
-
-  const choose = (key) => {
-    setPeriod(key);
-    if (PERIODS[key].dates) setDates(PERIODS[key].dates());
-  };
+  }, [period, search]);
 
   if (!data) return <CircularProgress sx={{ m: 4 }} />;
   const t = data.totals;
 
   return (
     <Stack spacing={2} sx={{ textAlign: "left" }}>
-      <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5}>
-        <TextField select size="small" label="Period" value={period} onChange={(e) => choose(e.target.value)} sx={{ minWidth: 170 }}>
-          {Object.entries(PERIODS).map(([k, p]) => (
-            <MenuItem key={k} value={k}>
-              {p.label}
-            </MenuItem>
-          ))}
-        </TextField>
-        {period === "custom" &&
-          ["from", "to"].map((k) => (
-            <TextField
-              key={k}
-              type="date"
-              size="small"
-              label={k === "from" ? "From" : "To"}
-              value={dates[k]}
-              onChange={(e) => setDates((d) => ({ ...d, [k]: e.target.value }))}
-              InputLabelProps={{ shrink: true }}
-            />
-          ))}
-      </Stack>
+      <PeriodFilter value={period} years={years} onChange={setPeriod}>
+        {search && (
+          <Typography variant="caption" color="text.secondary">
+            Figures of the leads that match "{search}"
+          </Typography>
+        )}
+      </PeriodFilter>
 
       <Grid container spacing={1} sx={{ ml: "-8px !important" }}>
         <Tile label="Leads captured" value={t.captured} sub={`${t.captured_email} enquiries · ${t.captured_team} added by the team`} />
-        <Tile label="Follow-ups logged" value={t.followups} sub={`on ${t.leads_followed} leads`} />
+        <Tile label="Follow-ups logged" value={t.followups} sub={`on ${t.leads_followed} leads · ${data.now.followups_today} today`} />
         <Tile label="Converted" value={t.converted} sub={rupees(t.value)} />
         <Tile label="Not converted" value={t.not_converted} sub="with a reason" />
         <Tile label="Conversion rate" value={pct(t.rate)} sub="of the leads decided" />
@@ -113,12 +89,12 @@ export default function LeadsDashboard() {
 
       <Panel
         title="By person"
-        note="Added = leads the person found. Follow-ups = what they logged. Converted, not converted and open = leads they handle. Email enquiries count for the person who handles them."
+        note="Added = leads the person found. Follow-ups = what they logged; Today = logged today, whatever the period. Converted, not converted and open = leads they handle. Email enquiries count for the person who handles them."
       >
         <Table size="small" sx={{ minWidth: 860 }}>
           <TableHead>
             <TableRow>
-              {["Person", "Added", "Follow-ups", "Leads followed up", "Converted", "Not converted", "Conversion rate", "Order value", "Open now", "Overdue now"].map((h, i) => (
+              {["Person", "Added", "Follow-ups", "Today", "Leads followed up", "Converted", "Not converted", "Conversion rate", "Order value", "Open now", "Overdue now"].map((h, i) => (
                 <TableCell key={h} align={i ? "right" : "left"} sx={{ fontWeight: 700 }}>
                   {h}
                 </TableCell>
@@ -136,6 +112,9 @@ export default function LeadsDashboard() {
                 </TableCell>
                 <TableCell align="right">{p.captured}</TableCell>
                 <TableCell align="right">{p.followups}</TableCell>
+                <TableCell align="right" sx={{ fontWeight: 700 }}>
+                  {p.followups_today}
+                </TableCell>
                 <TableCell align="right">{p.leads_followed}</TableCell>
                 <TableCell align="right" sx={{ fontWeight: 700 }}>
                   {p.converted}

@@ -23,6 +23,7 @@ const EVENT_TITLES = {
   rfq_notification: "Enquiry",
   report_notification: "TS1 Report",
   jobcard_owner_notification: "Job Card Assigned",
+  lead_notification: "Leads",
 };
 
 const canNotifyDesktop = () => typeof window !== "undefined" && "Notification" in window;
@@ -66,6 +67,10 @@ export default function NotificationsManagement() {
         // The panel reloads the list and the unread count
         setNewNotificationReceived((prev) => !prev);
         if (link?.startsWith("/ts1_reports")) window.dispatchEvent(new Event("ts1-report-notification"));
+        if (link?.startsWith("/sales_leads")) {
+          window.dispatchEvent(new Event("lead-notification")); // the page
+          window.dispatchEvent(new Event("leads-changed")); // the badge
+        }
 
         toast.info(`${title}: ${message}`, {
           position: "bottom-right",

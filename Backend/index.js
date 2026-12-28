@@ -377,7 +377,7 @@ usersDataAPIs(app, io, labbeeUsers);
 
 // backend connection from 'BEAQuotationsTable' page:
 const { mainQuotationsTableAPIs } = require("./BEAQuotationsTable");
-mainQuotationsTableAPIs(app, io, labbeeUsers);
+mainQuotationsTableAPIs(app);
 
 // backend connection from 'BEAQuotationsTable' page:
 const { chambersAndCalibrationAPIs } = require("./ChambersAndCalibrationAPI");

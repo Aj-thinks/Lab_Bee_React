@@ -104,7 +104,7 @@ export default function QuotationPreview({ id, open, onClose, onDeleted }) {
     axios
       .get(`${serverBaseAddress}/api/quotation/${id}`)
       .then(({ data }) => (data?.[0] ? setQuote(data[0]) : setError("This quotation was not found. It may have been deleted.")))
-      .catch(() => setError("The quotation could not be loaded. Try again."));
+      .catch((err) => setError(err.response?.data?.error || "The quotation could not be loaded. Try again."));
   }, [open, id]);
 
   // Item Soft lines hold a module id: show its name

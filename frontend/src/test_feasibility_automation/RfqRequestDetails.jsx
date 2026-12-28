@@ -58,6 +58,8 @@ import TestLinesEditor from "./TestLinesEditor";
 import StandardRefButton from "../FilesStorage/StandardRefButton";
 import StageTrack from "./StageTrack";
 import { QUOTE_STEPS, STAGES, SERVICE_LABELS, lateness, openSteps, quoteStepOf, rupees, rfqReference, formatDateTime } from "./rfqInboxHelpers";
+import { StageChip } from "./stageColors";
+import reasonItems from "../common/reasonItems";
 
 const EMAIL_ACTION_LABELS = {
   create: "Created the enquiry",
@@ -358,15 +360,11 @@ function ActionDialog({ action, data, onClose, onDone }) {
   const note = (label, req = false, rows = 2) => (
     <TextField fullWidth multiline minRows={rows} size="small" label={label} required={req} value={form.note || ""} onChange={set("note")} sx={{ mt: 2 }} />
   );
-  const reasonSelect = (reasons) => (
+  const reasonSelect = (reasons, capability) => (
     <FormControl fullWidth size="small" sx={{ mt: 1 }} required>
       <InputLabel>Reason</InputLabel>
       <Select label="Reason" value={form.reason || ""} onChange={set("reason")}>
-        {reasons.map((x) => (
-          <MenuItem key={x} value={x}>
-            {x}
-          </MenuItem>
-        ))}
+        {reasonItems(reasons, capability)}
       </Select>
     </FormControl>
   );
@@ -495,10 +493,10 @@ function ActionDialog({ action, data, onClose, onDone }) {
     ),
     lost: (
       <>
-        {reasonSelect(wf.lostReasons)}
+        {reasonSelect(wf.lostReasons, wf.capabilityReasons)}
         {note(
-          form.reason === "Other" ? "The reason" : form.reason === "Capability" ? "What the customer needed that we can't do (goes to Future Scope)" : "Note (optional)",
-          ["Other", "Capability"].includes(form.reason),
+          form.reason === "Other" ? "The reason" : (wf.capabilityGaps || []).includes(form.reason) ? "What the customer needed that we can't do (goes to Future Scope)" : "Note (optional)",
+          ["Other", ...(wf.capabilityGaps || [])].includes(form.reason),
         )}
       </>
     ),
@@ -897,7 +895,7 @@ export default function RfqRequestDetails({ requestId, open, onClose, onChanged 
               <Typography variant="subtitle1" component="span" color="text.secondary">
                 {r.company_name || r.contact_email || ""}
               </Typography>
-              <Chip size="small" label={STAGES[r.stage]?.label || r.stage} color={STAGES[r.stage]?.color || "default"} />
+              <StageChip stage={r.stage} />
               {r.departments_unsure === 1 ? (
                 <Tooltip title="Lab Bee could not tell from the tests whether this is for TS1 or TS2. Use Change team.">
                   <Chip size="small" color="warning" label="Team? TS1 / TS2" />

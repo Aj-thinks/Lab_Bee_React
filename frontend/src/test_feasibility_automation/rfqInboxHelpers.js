@@ -22,18 +22,19 @@ export const SERVICE_LABELS = {
 
 // Enquiry workflow stages (Backend/FeasibilityAutomation/enquiry/workflow.js).
 // warnDays: how long an enquiry may sit in the stage before it shows as late.
+// hex: its colour in the tables (stageColors.jsx), different for every stage.
 export const STAGES = {
-  new: { label: "New", color: "info", warnDays: 1 },
-  feasibility: { label: "Feasibility check", color: "primary", warnDays: 2 },
-  waiting_customer: { label: "Waiting for customer", color: "warning", warnDays: 5 },
-  reply: { label: "Reply to customer", color: "secondary", warnDays: 1 },
-  confirmed: { label: "Waiting for quote request", color: "default", warnDays: 10 },
-  quote: { label: "Quote", color: "secondary", warnDays: 2 },
-  followup: { label: "Follow-up", color: "primary" },
-  won: { label: "Won", color: "success", closed: true },
-  lost: { label: "Lost", color: "error", closed: true },
-  not_feasible: { label: "Not feasible", color: "error", closed: true },
-  closed: { label: "Closed", color: "default", closed: true },
+  new: { label: "New", color: "info", hex: "#4fc3f7", darkText: true, warnDays: 1 },
+  feasibility: { label: "Feasibility check", color: "primary", hex: "#1565c0", warnDays: 2 },
+  waiting_customer: { label: "Waiting for customer", color: "warning", hex: "#fbc02d", darkText: true, warnDays: 5 },
+  reply: { label: "Reply to customer", color: "secondary", hex: "#8e24aa", warnDays: 1 },
+  confirmed: { label: "Waiting for quote request", color: "default", hex: "#8d6e63", warnDays: 10 },
+  quote: { label: "Quote", color: "secondary", hex: "#ef6c00", darkText: true, warnDays: 2 },
+  followup: { label: "Follow-up", color: "primary", hex: "#d81b60" },
+  won: { label: "Won", color: "success", hex: "#2e7d32", closed: true },
+  lost: { label: "Lost", color: "error", hex: "#c62828", closed: true },
+  not_feasible: { label: "Not feasible", color: "error", hex: "#4e342e", closed: true },
+  closed: { label: "Closed", color: "default", hex: "#757575", closed: true },
 };
 
 // Stages that wait for the customer
@@ -85,10 +86,10 @@ export const MONTHS = ["January", "February", "March", "April", "May", "June", "
 // Date an enquiry was received: its first email, or when it was created (portal)
 export const receivedOf = (r) => r.received_at || r.created_at;
 
-// Whether an enquiry was received in the period: a date range {startDate, endDate}
-// if given, otherwise year ("all" or 2026) and month ("all" or 1-12)
-export const inPeriod = (r, { year = "all", month = "all", range = null }) => {
-  const d = moment(receivedOf(r));
+// Whether a date is in the period: a date range {startDate, endDate} if given,
+// otherwise year ("all" or 2026) and month ("all" or 1-12)
+export const dateInPeriod = (date, { year = "all", month = "all", range = null }) => {
+  const d = moment(date);
   if (range?.startDate && range?.endDate) {
     return d.isBetween(moment(range.startDate).startOf("day"), moment(range.endDate).endOf("day"), null, "[]");
   }
@@ -96,6 +97,7 @@ export const inPeriod = (r, { year = "all", month = "all", range = null }) => {
   if (year !== "all" && month !== "all" && d.month() + 1 !== Number(month)) return false;
   return true;
 };
+export const inPeriod = (r, period) => dateInPeriod(receivedOf(r), period);
 
 // The steps of preparing a quotation, in order, and the workflow stages in each.
 // "waiting" stages wait for the customer; view: the Enquiries tab of the step.

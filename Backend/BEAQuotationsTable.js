@@ -2,7 +2,52 @@
 
 const { db } = require("./db");
 const moment = require("moment");
-const { accessOf } = require("./access/accessControl");
+const { accessOf, salesPeople } = require("./access/accessControl");
+const { notify } = require("./FeasibilityAutomation/enquiry/notify");
+
+// Whose quotation it is: the user's id. Quotations from before the id was kept, whose
+// name fits no user or more than one, are matched by the name in "Quote Given By".
+async function ensureCreatorColumn() {
+  const [cols] = await db.promise().query("SHOW COLUMNS FROM bea_quotations_table LIKE 'quote_created_by_id'");
+  if (cols.length) return;
+  await db.promise().query("ALTER TABLE bea_quotations_table ADD COLUMN quote_created_by_id INT DEFAULT NULL");
+  await db.promise().query(`
+    UPDATE bea_quotations_table q
+    JOIN (SELECT TRIM(name) AS name, MIN(id) AS id FROM labbee_users GROUP BY TRIM(name) HAVING COUNT(*) = 1) u ON u.name = TRIM(q.quote_created_by)
+    SET q.quote_created_by_id = u.id`);
+}
+let creatorColumnReady = null;
+
+// The quotations a user sees, as SQL: those created by the people of salesPeople() (their own,
+// their department's or everyone's, as set per department in Users & Access).
+// me.sees is set by withSight().
+const ownQuotes = ({ sees }) =>
+  sees === null
+    ? { sql: "", params: [] }
+    : {
+        sql: " AND (quote_created_by_id IN (?) OR (quote_created_by_id IS NULL AND TRIM(quote_created_by) IN (?)))",
+        params: [sees.map((p) => p.id), sees.map((p) => String(p.name || "").trim())],
+      };
+const withSight = async (me) => {
+  await creatorColumnReady;
+  return { ...me, sees: await salesPeople(me) };
+};
+
+// The quotation, when this user may open it; otherwise answers 404 / 403 and gives null
+async function openQuotation(id, me, res) {
+  const [[row]] = await db.promise().query("SELECT * FROM bea_quotations_table WHERE id = ?", [id]);
+  if (!row) {
+    res.status(404).json({ error: "This quotation was not found. It may have been deleted." });
+    return null;
+  }
+  const own = ownQuotes(me);
+  const [allowed] = await db.promise().query(`SELECT id FROM bea_quotations_table WHERE id = ?${own.sql}`, [id, ...own.params]);
+  if (!allowed.length) {
+    res.status(403).json({ error: "This quotation was created by someone else" });
+    return null;
+  }
+  return row;
+}
 
 // Who may use the quotations: the logged-in user with the Quotations menu (Administration
 // always has it). Their name, not one sent by the browser, is the one saved and notified.
@@ -16,7 +61,7 @@ async function quoteUser(req, res) {
     res.status(403).json({ error: "You don't have access to quotations" });
     return null;
   }
-  return me;
+  return withSight(me);
 }
 // Runs an async route and answers 500 when it throws (an unexpected error, not a crash)
 const guarded = (fn) => async (req, res) => {
@@ -145,39 +190,27 @@ async function logChanges(q, quotation, actionType, changes, me) {
   );
 }
 
-function mainQuotationsTableAPIs(app, io, labbeeUsers) {
+function mainQuotationsTableAPIs(app) {
+  creatorColumnReady = ensureCreatorColumn().catch((err) => console.error("Could not add bea_quotations_table.quote_created_by_id:", err));
   ensureDeletedTable().catch((err) => console.error("Could not create bea_quotations_deleted:", err));
   ensureChangelogTable().catch((err) => console.error("Could not create bea_quotations_changelog:", err));
-  const usersToNotifyQuotation = JSON.parse(
-    process.env.USERS_TO_BE_NOTIFY_ABOUT_QUOTATION
-  );
+  const rolesToNotify = JSON.parse(process.env.USERS_TO_BE_NOTIFY_ABOUT_QUOTATION);
 
-  // Function to store the notifications to the table:
-  const saveNotificationToDatabase = async (
-    message,
-    receivedAt,
-    usersToBeNotified,
-    sender
-  ) => {
-    const query = `
-      INSERT INTO notifications_table (message, receivedAt, users_to_be_notified, notification_sent_by)
-      VALUES (?, ?, ?, ?)
-    `;
-
-    const formattedDateTime = moment(receivedAt).format("YYYY-MM-DD HH:mm:ss");
-    const values = [
-      message,
-      formattedDateTime,
-      usersToBeNotified.join(","),
-      sender,
-    ];
-
-    // the promise form: without a callback a failed insert is an unhandled error event
+  // Tell those of the roles in the setting who may open the quotation (Administration, and the
+  // departments that see it), and the person whose quotation it is.
+  const tellAboutQuote = async (message, sender, event, creatorId) => {
     try {
-      await db.promise().execute(query, values);
-      console.log("Notification saved to the database successfully");
+      const [users] = await db.promise().query(
+        `SELECT u.id FROM labbee_users u JOIN labbee_departments d ON d.name = u.department
+         WHERE u.user_status = 'Enable' AND u.role IN (?)
+           AND (d.is_admin = 1 OR d.sales_scope = 'all'
+             OR (d.sales_scope = 'department' AND u.department = (SELECT c.department FROM labbee_users c WHERE c.id = ?)))`,
+        [rolesToNotify.length ? rolesToNotify : [""], creatorId],
+      );
+      const userIds = [...new Set([...users.map((u) => u.id), creatorId].filter(Boolean))];
+      await notify({ userIds, message, sender, event });
     } catch (err) {
-      console.error("Error saving notification to the database:", err);
+      console.error("Quotation notification failed:", err);
     }
   };
 
@@ -209,7 +242,7 @@ function mainQuotationsTableAPIs(app, io, labbeeUsers) {
     const loggedInUser = me.user.name;
 
     const sql =
-      "INSERT INTO bea_quotations_table(quotation_ids, company_name, company_address, quote_given_date, customer_id, customer_email, customer_contact_number, customer_referance, kind_attention, project_name, quote_category, quote_version, total_amount, total_taxable_amount_in_words, quote_created_by, tests) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
+      "INSERT INTO bea_quotations_table(quotation_ids, company_name, company_address, quote_given_date, customer_id, customer_email, customer_contact_number, customer_referance, kind_attention, project_name, quote_category, quote_version, total_amount, total_taxable_amount_in_words, quote_created_by, quote_created_by_id, tests) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
 
     db.query(
       sql,
@@ -229,6 +262,7 @@ function mainQuotationsTableAPIs(app, io, labbeeUsers) {
         taxableAmount,
         totalAmountWords,
         quotationCreatedBy,
+        me.user.id,
         JSON.stringify(tableData),
       ],
       (error, result) => {
@@ -252,56 +286,7 @@ function mainQuotationsTableAPIs(app, io, labbeeUsers) {
           { table_name: "quotation", field_name: "Quotation", old_value: null, new_value: `${quotationIdString} (${quoteCategory || "no type"}, taxable amount ${taxableAmount ?? 0})` },
         ], me).catch((err) => console.error("Quotation change log (create) failed:", err));
 
-        // for (let socketId in labbeeUsers) {
-        //   if (
-        //     departmentsToNotify.includes(labbeeUsers[socketId].department) &&
-        //     labbeeUsers[socketId].username !== loggedInUser
-        //   ) {
-        //     let message = `New Quotation: ${quotationIdString} created, by ${loggedInUser}`;
-
-        //     io.to(socketId).emit("new_quote_created_notification", {
-        //       message: message,
-        //       sender: loggedInUser,
-        //     });
-        //   }
-        // }
-
-        const currentTimestampForSlotBooking = new Date().toISOString();
-
-        let message = `New Quotation: ${quotationIdString} created, by ${loggedInUser}`;
-        let usersToNotifyNewQuotation = [
-          "Administrator",
-          "Accounts Admin",
-          "Accounts Executive",
-          "Marketing Manager",
-        ];
-
-        for (let socketId in labbeeUsers) {
-          const user = labbeeUsers[socketId];
-
-          if (
-            usersToNotifyQuotation.includes(user.role) &&
-            user.name !== loggedInUser
-          ) {
-            io.to(socketId).emit("new_quote_created_notification", {
-              message: message,
-              sender: loggedInUser,
-              receivedAt: currentTimestampForSlotBooking,
-            });
-
-            if (!usersToNotifyNewQuotation.includes(user.role)) {
-              usersToNotifyNewQuotation.push(user.role);
-            }
-          }
-        }
-
-        // Save the notification in the database
-        saveNotificationToDatabase(
-          message,
-          currentTimestampForSlotBooking,
-          usersToNotifyQuotation, // every configured role, not only the ones online now (the others see it in the bell later)
-          loggedInUser
-        );
+        tellAboutQuote(`New Quotation: ${quotationIdString} created, by ${loggedInUser}`, loggedInUser, "new_quote_created_notification", me.user.id);
 
         return res.status(200).json(result);
       }
@@ -310,26 +295,20 @@ function mainQuotationsTableAPIs(app, io, labbeeUsers) {
 
   // To fetch the quoatation data from the 'bea_quotations_table' based on the quoatation id:
   app.get("/api/quotation/:id", guarded(async (req, res) => {
-    if (!(await quoteUser(req, res))) return;
-    const id = req.params.id;
-    if (!id)
-      return res
-        .status(400)
-        .json({ error: "quotationID is missing or invalid" });
-
-    let sql = "SELECT * FROM bea_quotations_table WHERE id = ?";
-
-    db.query(sql, [id], (error, result) => {
-      if (error) return res.status(500).json({ error: "The quotation could not be loaded" });
-      return res.status(200).json(result);
-    });
+    const me = await quoteUser(req, res);
+    if (!me) return;
+    const row = await openQuotation(req.params.id, me, res);
+    if (row) res.status(200).json([row]);
   }));
 
   // The change log of a quotation, newest first (kept after a quotation is deleted)
   app.get("/api/quotation/:id/changelog", guarded(async (req, res) => {
-    if (!(await quoteUser(req, res))) return;
+    const me = await quoteUser(req, res);
+    if (!me) return;
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ success: false, error: "quotationID is missing or invalid" });
+    // of a deleted quotation: Administration only
+    if (!me.isAdmin && !(await openQuotation(id, me, res))) return;
     const [rows] = await db.promise().query(
       "SELECT id, quotation_ids, action_type, table_name, field_name, old_value, new_value, changed_by, user_role, changed_at FROM bea_quotations_changelog WHERE quotation_id = ? ORDER BY changed_at DESC, id DESC",
       [id],
@@ -404,8 +383,8 @@ function mainQuotationsTableAPIs(app, io, labbeeUsers) {
     const loggedInUser = me.user.name;
 
     // the quotation as saved, for the change log
-    const [[savedRow]] = await db.promise().query("SELECT * FROM bea_quotations_table WHERE id = ?", [id]);
-    if (!savedRow) return res.status(404).json({ error: "This quotation was not found. It may have been deleted." });
+    const savedRow = await openQuotation(id, me, res);
+    if (!savedRow) return;
 
     let sql = `UPDATE bea_quotations_table 
                     SET quotation_ids=?, 
@@ -475,58 +454,7 @@ function mainQuotationsTableAPIs(app, io, labbeeUsers) {
           console.error("Quotation change log (update) failed:", err),
         );
 
-        // const departmentsToNotify = ["Administration", "Accounts", "Marketing"];
-
-        // for (let socketId in labbeeUsers) {
-        //   if (
-        //     departmentsToNotify.includes(labbeeUsers[socketId].department) &&
-        //     labbeeUsers[socketId].username !== loggedInUser
-        //   ) {
-        //     let message = `Quotation: ${quotationIdString} updated, by ${loggedInUser}`;
-
-        //     io.to(socketId).emit("quote_update_notification", {
-        //       message: message,
-        //       sender: loggedInUser,
-        //     });
-        //   }
-        // }
-
-        const currentTimestampForSlotBooking = new Date().toISOString();
-
-        let message = `Quotation: ${quotationIdString} updated, by ${loggedInUser}`;
-        let usersToNotifyQuoteUpdate = [
-          "Administrator",
-          "Accounts Admin",
-          "Accounts Executive",
-          "Marketing Manager",
-        ];
-
-        for (let socketId in labbeeUsers) {
-          const user = labbeeUsers[socketId];
-
-          if (
-            usersToNotifyQuotation.includes(user.role) &&
-            user.name !== loggedInUser
-          ) {
-            io.to(socketId).emit("quote_update_notification", {
-              message: message,
-              sender: loggedInUser,
-              receivedAt: currentTimestampForSlotBooking,
-            });
-
-            if (!usersToNotifyQuoteUpdate.includes(user.role)) {
-              usersToNotifyQuoteUpdate.push(user.role);
-            }
-          }
-        }
-
-        // Save the quote update notification in the database
-        saveNotificationToDatabase(
-          message,
-          currentTimestampForSlotBooking,
-          usersToNotifyQuotation, // every configured role, not only the ones online now (the others see it in the bell later)
-          loggedInUser
-        );
+        tellAboutQuote(`Quotation: ${quotationIdString} updated, by ${loggedInUser}`, loggedInUser, "quote_update_notification", savedRow.quote_created_by_id);
 
         return res.status(200).json(result);
       }
@@ -574,9 +502,9 @@ function mainQuotationsTableAPIs(app, io, labbeeUsers) {
   // a year and month (month 1-12); q: search text. Sheets: the quotations, and their test lines.
   app.get("/api/quotations/export", async (req, res) => {
     try {
-      const { accessOf } = require("./access/accessControl");
       const { sendWorkbook } = require("./services/excelExport");
-      const me = await accessOf(req.session?.user_id);
+      const user = await accessOf(req.session?.user_id);
+      const me = user && (await withSight(user));
       if (!me) return res.status(401).json({ message: "Please log in again" });
       if (!me.isAdmin && !me.menus.includes("quotations")) return res.status(403).json({ message: "You don't have access to quotations" });
 
@@ -596,12 +524,13 @@ function mainQuotationsTableAPIs(app, io, labbeeUsers) {
       }
       const text = String(req.query.q || "").trim().slice(0, 100);
       const like = `%${text}%`;
+      const own = ownQuotes(me);
       const [quotes] = await db.promise().query(
         `SELECT * FROM bea_quotations_table
          WHERE quote_given_date BETWEEN ? AND ?
-           ${text ? "AND (quotation_ids LIKE ? OR company_name LIKE ? OR quote_category LIKE ? OR quote_created_by LIKE ? OR project_name LIKE ? OR kind_attention LIKE ?)" : ""}
+           ${text ? "AND (quotation_ids LIKE ? OR company_name LIKE ? OR quote_category LIKE ? OR quote_created_by LIKE ? OR project_name LIKE ? OR kind_attention LIKE ?)" : ""}${own.sql}
          ORDER BY quote_given_date, id`,
-        [from, to, ...(text ? Array(6).fill(like) : [])],
+        [from, to, ...(text ? Array(6).fill(like) : []), ...own.params],
       );
 
       // Test lines (stored as JSON in "tests"), one row each with the quotation it belongs to
@@ -624,7 +553,7 @@ function mainQuotationsTableAPIs(app, io, labbeeUsers) {
             ...(t && typeof t === "object" ? t : { value: t }),
           }),
         );
-        const { tests: _omit, ...rest } = q;
+        const { tests: _tests, quote_created_by_id: _creator, ...rest } = q;
         return { ...rest, test_lines: tests.length };
       });
 
@@ -652,7 +581,9 @@ function mainQuotationsTableAPIs(app, io, labbeeUsers) {
 
   // Fetch the all quotation data from the 'bea_quotations_table' table :
   app.get("/api/getQuotationData", guarded(async (req, res) => {
-    if (!(await quoteUser(req, res))) return;
+    const me = await quoteUser(req, res);
+    if (!me) return;
+    const own = ownQuotes(me);
     const { year, month } = req.query;
     // Convert month name to month number
     const monthNumber = monthNames.indexOf(month) + 1;
@@ -666,11 +597,11 @@ function mainQuotationsTableAPIs(app, io, labbeeUsers) {
                             FROM 
                                 bea_quotations_table
                             WHERE 
-                                MONTH(quote_given_date) = ? AND YEAR(quote_given_date) = ?
+                                MONTH(quote_given_date) = ? AND YEAR(quote_given_date) = ?${own.sql}
                             ORDER BY quote_given_date, id
                                 `;
 
-    db.query(quotesList, [monthNumber, year], (error, result) => {
+    db.query(quotesList, [monthNumber, year, ...own.params], (error, result) => {
       if (error) {
         console.error("Error fetching Quotes data:", error);
         res.status(500).json({ error: "Failed to retrieve Quotes data" });
@@ -680,37 +611,15 @@ function mainQuotationsTableAPIs(app, io, labbeeUsers) {
     });
   }));
 
-  ///////////////////////////////////////////////////////////////
-  app.get("/api/getQuoteYearMonth", (req, res) => {
-    const sqlQuery = `
-        SELECT 
-            DISTINCT DATE_FORMAT(quote_given_date, '%b') AS month,
-            DATE_FORMAT(quote_given_date, '%Y') AS year,
-            MONTH(quote_given_date) AS monthNumber
-        FROM bea_quotations_table
-        ORDER BY year ASC, monthNumber ASC`;
-
-    db.query(sqlQuery, (error, result) => {
-      if (error) {
-        return res
-          .status(500)
-          .json({ error: "An error occurred while fetching data" });
-      }
-
-      const formattedData = result.map((row) => ({
-        month: row.month,
-        year: row.year,
-      }));
-      res.json(formattedData);
-    });
-  });
-
-  // Add this new API endpoint
-  app.get("/api/getQuoteDateOptions", (req, res) => {
+  // The years and months that have quotations (of this user, or all for Administration)
+  app.get("/api/getQuoteDateOptions", guarded(async (req, res) => {
+    const me = await quoteUser(req, res);
+    if (!me) return;
+    const own = ownQuotes(me);
     const yearsQuery = `
       SELECT DISTINCT YEAR(quote_given_date) as year 
       FROM bea_quotations_table 
-      WHERE quote_given_date IS NOT NULL 
+      WHERE quote_given_date IS NOT NULL${own.sql}
       ORDER BY year DESC
     `;
 
@@ -718,18 +627,18 @@ function mainQuotationsTableAPIs(app, io, labbeeUsers) {
       SELECT DISTINCT MONTH(quote_given_date) as month,
                      MONTHNAME(quote_given_date) as month_name
       FROM bea_quotations_table 
-      WHERE quote_given_date IS NOT NULL 
+      WHERE quote_given_date IS NOT NULL${own.sql}
       ORDER BY month ASC
     `;
 
     // Execute both queries
-    db.query(yearsQuery, (yearError, yearResults) => {
+    db.query(yearsQuery, own.params, (yearError, yearResults) => {
       if (yearError) {
         console.error("Error fetching years:", yearError);
         return res.status(500).json({ error: "Failed to fetch date options" });
       }
 
-      db.query(monthsQuery, (monthError, monthResults) => {
+      db.query(monthsQuery, own.params, (monthError, monthResults) => {
         if (monthError) {
           console.error("Error fetching months:", monthError);
           return res
@@ -746,10 +655,13 @@ function mainQuotationsTableAPIs(app, io, labbeeUsers) {
         });
       });
     });
-  });
+  }));
 
   // 2. Add API to get months for selected year
-  app.get("/api/getAvailableQuoteMonthsForYear", (req, res) => {
+  app.get("/api/getAvailableQuoteMonthsForYear", guarded(async (req, res) => {
+    const me = await quoteUser(req, res);
+    if (!me) return;
+    const own = ownQuotes(me);
     const { year } = req.query;
 
     if (!year) {
@@ -761,11 +673,11 @@ function mainQuotationsTableAPIs(app, io, labbeeUsers) {
         MONTH(quote_given_date) as month_number,
         MONTHNAME(quote_given_date) as month_name
       FROM bea_quotations_table 
-      WHERE YEAR(quote_given_date) = ? AND quote_given_date IS NOT NULL
+      WHERE YEAR(quote_given_date) = ? AND quote_given_date IS NOT NULL${own.sql}
       ORDER BY month_number ASC
     `;
 
-    db.query(monthsQuery, [year], (error, results) => {
+    db.query(monthsQuery, [year, ...own.params], (error, results) => {
       if (error) {
         console.error("Error fetching months for year:", error);
         return res.status(500).json({ error: "Failed to fetch months" });
@@ -778,13 +690,15 @@ function mainQuotationsTableAPIs(app, io, labbeeUsers) {
 
       res.status(200).json(formattedMonths);
     });
-  });
+  }));
 
   ////////////////////////////////////////////////////
 
   // Get the Quotations between two date ranges:
   app.get("/api/getQuotesDataBwTwoDates", guarded(async (req, res) => {
-    if (!(await quoteUser(req, res))) return;
+    const me = await quoteUser(req, res);
+    if (!me) return;
+    const own = ownQuotes(me);
     const { selectedQuoteDateRange } = req.query;
 
     if (!selectedQuoteDateRange || typeof selectedQuoteDateRange !== "string") {
@@ -803,10 +717,10 @@ function mainQuotationsTableAPIs(app, io, labbeeUsers) {
                             FROM
                                 bea_quotations_table
                             WHERE
-                                quote_given_date BETWEEN ? AND ?
+                                quote_given_date BETWEEN ? AND ?${own.sql}
                         `;
 
-    db.query(getQTColumns, [fromDate, toDate], (error, result) => {
+    db.query(getQTColumns, [fromDate, toDate, ...own.params], (error, result) => {
       if (error) {
         return res.status(500).json({
           error:
@@ -818,7 +732,10 @@ function mainQuotationsTableAPIs(app, io, labbeeUsers) {
   }));
 
   //API to fetch the total monthwise quotations count:
-  app.get("/api/getLastSixMonthsQuotesCount", (req, res) => {
+  app.get("/api/getLastSixMonthsQuotesCount", guarded(async (req, res) => {
+    const me = await quoteUser(req, res);
+    if (!me) return;
+    const own = ownQuotes(me);
     const sqlQuery = `
     SELECT 
       DATE_FORMAT(quote_given_date, '%Y-%b') AS month_year,
@@ -826,7 +743,7 @@ function mainQuotationsTableAPIs(app, io, labbeeUsers) {
     FROM 
         bea_quotations_table
     WHERE
-        quote_given_date >= DATE_FORMAT(DATE_SUB(CURDATE(), INTERVAL 5 MONTH), '%Y-%m-01')
+        quote_given_date >= DATE_FORMAT(DATE_SUB(CURDATE(), INTERVAL 5 MONTH), '%Y-%m-01')${own.sql}
     GROUP BY 
         month_year
     ORDER BY 
@@ -834,7 +751,7 @@ function mainQuotationsTableAPIs(app, io, labbeeUsers) {
     LIMIT 6
         `;
 
-    db.query(sqlQuery, (error, result) => {
+    db.query(sqlQuery, own.params, (error, result) => {
       if (error) {
         console.error("SQL error:", error.message); // Log the exact SQL error
         return res.status(500).json({
@@ -844,7 +761,7 @@ function mainQuotationsTableAPIs(app, io, labbeeUsers) {
       }
       res.send(result);
     });
-  });
+  }));
 }
 
 module.exports = { mainQuotationsTableAPIs, quotationChanges };
