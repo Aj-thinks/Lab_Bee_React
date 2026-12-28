@@ -243,6 +243,8 @@ function jobcardsAPIs(app, io, labbeeUsers) {
   require("./ts1/JobcardOwnerAPI").jobcardOwnerAPIs(app);
   // Search the TS1 and TS2 job cards (dashboards): company, customer, EUT, tests...
   require("./jobcardSearchAPI").jobcardSearchAPIs(app);
+  require("./jobcardExportAPI").jobcardExportAPIs(app);
+  require("./ts1/machines").machineUsageAPIs(app);
   require("./jobcardCompaniesAPI").jobcardCompaniesAPIs(app);
 
   app.post("/api/jobcard", async (req, res) => {
@@ -643,9 +645,9 @@ function jobcardsAPIs(app, io, labbeeUsers) {
     }
 
     const getJCColumns = `
-        SELECT id, jc_number, DATE_FORMAT(jc_open_date, '%d-%m-%Y') as jc_open_date, company_name, jc_status, last_updated_by, jc_owner, jc_support_staff 
+        SELECT id, jc_number, DATE_FORMAT(jc_open_date, '%d-%m-%Y') as jc_open_date, company_name, jc_status, DATE_FORMAT(jc_closed_date, '%d-%m-%Y') as jc_closed_date, last_updated_by, jc_owner, jc_support_staff
         FROM bea_jobcards
-        WHERE jc_open_date BETWEEN ? AND ?
+        WHERE jc_category = 'TS1' AND jc_open_date BETWEEN ? AND ?
     `;
 
     db.query(getJCColumns, [fromDate, toDate], (error, result) => {
@@ -673,9 +675,9 @@ function jobcardsAPIs(app, io, labbeeUsers) {
     }
 
     const getJCColumns = `
-        SELECT id, jc_number, DATE_FORMAT(jc_open_date, '%d-%m-%Y') as jc_open_date, company_name, project_name, reliability_report_status, jc_status, last_updated_by  
+        SELECT id, jc_number, DATE_FORMAT(jc_open_date, '%d-%m-%Y') as jc_open_date, company_name, project_name, reliability_report_status, jc_status, DATE_FORMAT(jc_closed_date, '%d-%m-%Y') as jc_closed_date, last_updated_by
         FROM bea_jobcards
-        WHERE jc_open_date BETWEEN ? AND ?
+        WHERE jc_category = 'Reliability' AND jc_open_date BETWEEN ? AND ?
     `;
 
     db.query(getJCColumns, [fromDate, toDate], (error, result) => {
@@ -2960,209 +2962,6 @@ function jobcardsAPIs(app, io, labbeeUsers) {
 
         res.json(response);
       });
-    });
-  });
-
-  // API endpoint for lifetime chamber totals with utilization calculations and date range filtering
-  app.get("/api/chamber-lifetime-totals", (req, res) => {
-    const { chamber, startDate, endDate } = req.query;
-
-    // Date validation helper function
-    const isValidDate = (dateString) => {
-      if (!dateString) return true; // Optional parameters
-      const date = new Date(dateString);
-      return !isNaN(date.getTime()) && /^\d{4}-\d{2}-\d{2}$/.test(dateString);
-    };
-
-    // Validate date formats
-    if (!isValidDate(startDate)) {
-      return res
-        .status(400)
-        .json({ error: "Invalid startDate format. Use YYYY-MM-DD format." });
-    }
-    if (!isValidDate(endDate)) {
-      return res
-        .status(400)
-        .json({ error: "Invalid endDate format. Use YYYY-MM-DD format." });
-    }
-
-    // Validate date range
-    if (startDate && endDate && new Date(startDate) > new Date(endDate)) {
-      return res
-        .status(400)
-        .json({ error: "startDate cannot be after endDate." });
-    }
-
-    // Build date filtering conditions
-    let dateFilter = "";
-    const params = [];
-
-    if (startDate && endDate) {
-      // startDate is a date and time: take the whole end day (tests started on it count)
-      dateFilter = "AND td.startDate >= ? AND td.startDate < DATE_ADD(?, INTERVAL 1 DAY)";
-      params.push(startDate, endDate);
-    } else if (startDate) {
-      dateFilter = "AND td.startDate >= ?";
-      params.push(startDate);
-    } else if (endDate) {
-      dateFilter = "AND td.startDate < DATE_ADD(?, INTERVAL 1 DAY)";
-      params.push(endDate);
-    }
-
-    // Add chamber filter if provided
-    if (chamber && chamber !== "all") {
-      dateFilter += " AND td.testChamber = ?";
-      params.push(chamber);
-    }
-
-    const query = `
-      SELECT 
-        td.testChamber as name,
-        COUNT(*) as totalTests,
-        SUM(COALESCE(CAST(td.actualTestDuration AS DECIMAL(10,2)), 0)) as totalRunHours,
-        ROUND(AVG(COALESCE(CAST(td.actualTestDuration AS DECIMAL(10,2)), 0)), 1) as avgTestDuration,
-        MIN(td.startDate) as firstTestDate,
-        MAX(td.startDate) as lastTestDate,
-        DATE_FORMAT(MIN(td.startDate), '%M %Y') as firstTestMonth,
-        DATE_FORMAT(MAX(td.startDate), '%M %Y') as lastTestMonth
-      FROM tests_details td
-      WHERE td.testChamber IS NOT NULL 
-        AND td.testChamber != ''
-        AND td.actualTestDuration IS NOT NULL
-        AND td.actualTestDuration != ''
-        ${dateFilter}
-      GROUP BY td.testChamber
-      ORDER BY totalRunHours DESC
-    `;
-
-    db.query(query, params, (error, results) => {
-      if (error) {
-        console.error("Error fetching chamber lifetime totals:", error);
-        return res
-          .status(500)
-          .json({ error: "Failed to fetch chamber lifetime totals" });
-      }
-
-      if (results.length === 0) {
-        return res.json({
-          summary: {
-            totalChambers: 0,
-            totalRunHours: 0,
-            totalTests: 0,
-            avgRunHoursPerChamber: 0,
-            avgUtilization: 0,
-            dateRange: {
-              start: startDate || null,
-              end: endDate || null,
-              totalDays: 0,
-              availableHours: 0,
-            },
-          },
-          chambers: [],
-        });
-      }
-
-      // Calculate overall date range for utilization
-      const overallFirstDate = new Date(
-        Math.min(...results.map((r) => new Date(r.firstTestDate)))
-      );
-      const overallLastDate = new Date(
-        Math.max(...results.map((r) => new Date(r.lastTestDate)))
-      );
-
-      // Determine actual date range used for calculations
-      let actualStartDate, actualEndDate;
-
-      if (startDate && endDate) {
-        actualStartDate = new Date(startDate);
-        actualEndDate = new Date(endDate);
-      } else if (startDate) {
-        actualStartDate = new Date(startDate);
-        actualEndDate = new Date(); // Current date
-      } else if (endDate) {
-        actualStartDate = overallFirstDate;
-        actualEndDate = new Date(endDate);
-      } else {
-        actualStartDate = overallFirstDate;
-        actualEndDate = overallLastDate;
-      }
-
-      const totalDays =
-        Math.ceil((actualEndDate - actualStartDate) / (1000 * 60 * 60 * 24)) +
-        1;
-      const totalAvailableHours = totalDays * 24; // 24/7 operation assumption
-
-      // Function to get utilization level
-      const getUtilizationLevel = (percent) => {
-        if (percent >= 85) return "OVER";
-        if (percent >= 70) return "HIGH";
-        if (percent >= 50) return "GOOD";
-        if (percent >= 30) return "MOD";
-        return "LOW";
-      };
-
-      const chambers = results.map((row) => {
-        const totalRunHours = parseFloat(row.totalRunHours) || 0;
-        const utilizationPercent =
-          totalAvailableHours > 0
-            ? Math.round((totalRunHours / totalAvailableHours) * 100 * 10) / 10
-            : 0;
-
-        return {
-          id: row.name,
-          name: row.name,
-          totalTests: row.totalTests || 0,
-          totalRunHours,
-          avgTestDuration: row.avgTestDuration || 0,
-          firstTestDate: row.firstTestDate,
-          lastTestDate: row.lastTestDate,
-          firstTestMonth: row.firstTestMonth,
-          lastTestMonth: row.lastTestMonth,
-          utilizationPercent,
-          utilizationLevel: getUtilizationLevel(utilizationPercent),
-          avgRunHoursPerMonth:
-            totalDays > 30
-              ? Math.round((totalRunHours / (totalDays / 30)) * 10) / 10
-              : totalRunHours,
-        };
-      });
-
-      const totalChambers = chambers.length;
-      const totalRunHours = chambers.reduce(
-        (sum, c) => sum + c.totalRunHours,
-        0
-      );
-      const totalTests = chambers.reduce((sum, c) => sum + c.totalTests, 0);
-      const avgUtilization =
-        chambers.length > 0
-          ? Math.round(
-              (chambers.reduce((sum, c) => sum + c.utilizationPercent, 0) /
-                chambers.length) *
-                10
-            ) / 10
-          : 0;
-
-      const response = {
-        summary: {
-          totalChambers,
-          totalRunHours: Math.round(totalRunHours * 10) / 10,
-          totalTests,
-          avgRunHoursPerChamber:
-            totalChambers > 0
-              ? Math.round((totalRunHours / totalChambers) * 10) / 10
-              : 0,
-          avgUtilization,
-          dateRange: {
-            start: actualStartDate.toISOString().split("T")[0],
-            end: actualEndDate.toISOString().split("T")[0],
-            totalDays,
-            availableHours: totalAvailableHours,
-          },
-        },
-        chambers,
-      };
-
-      res.json(response);
     });
   });
 

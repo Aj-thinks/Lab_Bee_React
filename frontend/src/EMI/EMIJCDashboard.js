@@ -14,8 +14,11 @@ import {
   Chip,
   Stack,
 } from "@mui/material";
-import JobcardSearch, { searchPeriod } from "../components/JobcardSearch";
+import JobcardSearch, { searchPeriod, searchText } from "../components/JobcardSearch";
 import DateRangeFilter from "../common/DateRangeFilter";
+import JobcardExportDialog from "../components/JobcardExportDialog";
+import { hasAccess } from "../Pages/menuCatalog";
+import FileDownloadIcon from "@mui/icons-material/FileDownload";
 import { getCurrentMonthYear } from "../functions/UtilityFunctions";
 import { UserContext } from "../Pages/UserContext";
 import EmptyCard from "../common/EmptyCard";
@@ -37,12 +40,15 @@ import { toast } from "react-toastify";
 const STATUS_COLORS = { Open: "warning", Running: "info", Closed: "success" };
 const statusOf = (row) => (row.jcStatus === "Close" ? "Closed" : row.jcStatus);
 
+const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]; // as the API takes them
+
 export default function EMIJCDashboard() {
   const location = useLocation();
 
   const navigate = useNavigate();
 
-  const { loggedInUserDepartment, loggedInUserRole } = useContext(UserContext);
+  const { loggedInUserDepartment, loggedInUserRole, access } = useContext(UserContext);
+  const canExport = hasAccess(access, "jc_export");
   const {
     initialStepOneFormData,
     initialStepTwoFormData,
@@ -67,11 +73,8 @@ export default function EMIJCDashboard() {
   const [openJCPreview, setOpenJCPreview] = useState(false);
 
   const [emiJCTableData, setEmiJCTableData] = useState([]); //fetch data from the database & to show inside a table
-  const [originalEmiJCTableData, setOriginalEmiJCTableData] = useState([]);
   const [filteredJcData, setFilteredJcData] = useState(emiJCTableData);
   const [statusFilter, setStatusFilter] = useState(""); // "" = all statuses
-
-  const [filterRow, setFilterRow] = useState([]); //To filter out the table based on search
 
   const [refresh, setRefresh] = useState(false);
 
@@ -84,6 +87,10 @@ export default function EMIJCDashboard() {
   const [availableMonths, setAvailableMonths] = useState([]);
 
   const [selectedJCDateRange, setSelectedJCDateRange] = useState(null);
+  const [rangeKey, setRangeKey] = useState(0);
+
+  const [tickedIds, setTickedIds] = useState([]); // rows ticked for the export
+  const [openExport, setOpenExport] = useState(false);
 
 
   const [fetchedEMIJCNumber, setFetchedEMIJCNumber] = useState("");
@@ -131,7 +138,7 @@ export default function EMIJCDashboard() {
     navigate(`/emi_jobcard`);
   };
 
-  // Search of all job cards (any month): null = not searching, the month view is shown
+  // Search in the period shown: null = not searching, all its job cards are shown
   const [searchResults, setSearchResults] = useState(null);
   const [searchInfo, setSearchInfo] = useState(null);
   const [searching, setSearching] = useState(false);
@@ -279,61 +286,27 @@ export default function EMIJCDashboard() {
     statusFilter ? filteredJcData.filter((row) => statusOf(row) === statusFilter) : filteredJcData,
   );
 
-  // Simulate fetching jc data from the database
+  // The job cards of the chosen date range, else of the month
   useEffect(() => {
-    // Don't fetch data until months are loaded or if no valid month is selected
-    if (availableMonths.length === 0 || !jcMonth || !jcYear) return;
-
-    // Convert month number to short month name format expected by API (if needed)
-    const monthNames = [
-      "Jan",
-      "Feb",
-      "Mar",
-      "Apr",
-      "May",
-      "Jun",
-      "Jul",
-      "Aug",
-      "Sep",
-      "Oct",
-      "Nov",
-      "Dec",
-    ];
-    const monthName = monthNames[jcMonth - 1];
-
-    // Safety check for valid month name
-    if (!monthName) return;
-
-    let requiredAPIdata = {
-      _fields:
-        "jcNumber,  jcOpenDate, companyName,  jcStatus, jcClosedDate, lastUpdatedBy",
-      year: jcYear,
-      month: monthName,
-    };
-
-    const urlParameters = new URLSearchParams(requiredAPIdata).toString();
-
-    const getTestingJcURL =
-      `${serverBaseAddress}/api/getPrimaryJCDataOfTS2?` + urlParameters;
-
-    ///////////////////////////////////////////////////////
-
-    if (filterRow.length > 0) {
-      setFilterRow(filterRow);
-    } else {
-      const fetchJCDataFromDatabase = async () => {
-        try {
-          // Fetch the Testing JC's
-          const testingJcResponse = await axios.get(getTestingJcURL);
-          setEmiJCTableData(testingJcResponse.data);
-          setOriginalEmiJCTableData(testingJcResponse.data);
-        } catch (error) {
-          console.error("Failed to fetch the data", error);
-        }
-      };
-      fetchJCDataFromDatabase();
+    const monthName = MONTH_NAMES[jcMonth - 1]; // none until the months are loaded
+    if (!selectedJCDateRange && (!monthName || !jcYear)) {
+      setEmiJCTableData([]);
+      return undefined;
     }
-  }, [jcYear, jcMonth, availableMonths, filterRow, refresh, location.state]);
+    let live = true; // a slow answer for a period left meanwhile is dropped
+    const request = selectedJCDateRange
+      ? axios.get(`${serverBaseAddress}/api/getPrimaryTS2JCDataBwTwoDates`, { params: { selectedJCDateRange } })
+      : axios.get(`${serverBaseAddress}/api/getPrimaryJCDataOfTS2`, { params: { year: jcYear, month: monthName } });
+    request
+      .then((r) => live && setEmiJCTableData(r.data))
+      .catch((err) => {
+        console.error("Failed to fetch the job cards", err);
+        if (live) toast.error("Could not load the job cards");
+      });
+    return () => {
+      live = false;
+    };
+  }, [jcYear, jcMonth, selectedJCDateRange, refresh, location.state]);
 
   // Initial data fetching - get all years only
   useEffect(() => {
@@ -395,17 +368,28 @@ export default function EMIJCDashboard() {
     setFilteredJcData(searchResults ?? emiJCTableData);
   }, [emiJCTableData, searchResults, refresh, location.state]);
 
+  // Export: the ticked job cards that are in the table, or all in the table
+  const shownIds = emiJCDataWithSerialNumbers.map((row) => row.id);
+  const shownTicked = tickedIds.filter((id) => shownIds.includes(id));
+
+  // The month view again (the search follows it). The date range button keeps its own text, so
+  // it is made anew to show that no range is chosen
+  const leaveDateRange = () => {
+    if (selectedJCDateRange) setRangeKey((k) => k + 1);
+    setSelectedJCDateRange(null);
+  };
+
   // on changing the month-year selection:
   const handleYearOfJC = (event) => {
     const newYear = event.target.value;
     setJCYear(newYear);
-    setSelectedJCDateRange(null); // the month view again (and the search follows it)
+    leaveDateRange();
     // Month update will be handled by useEffect above
   };
 
   const handleMonthOfJC = (event) => {
     setJCMonth(event.target.value);
-    setSelectedJCDateRange(null);
+    leaveDateRange();
   };
 
   const openSelectedRowJCData = (item) => {
@@ -428,32 +412,15 @@ export default function EMIJCDashboard() {
         "YYYY-MM-DD",
       )} - ${dayjs(selectedJCDateRange.endDate).format("YYYY-MM-DD")}`;
       setSelectedJCDateRange(formattedDateRange);
-      fetchJCDataBetweenTwoDates(formattedDateRange);
     } else {
       console.log("Invalid date range format");
       return null;
     }
   };
 
-  // function with api address to fetch the JC details between the two date ranges:
-  const fetchJCDataBetweenTwoDates = async (dateRange) => {
-    try {
-      const testingJCResponse = await axios.get(
-        `${serverBaseAddress}/api/getPrimaryTS2JCDataBwTwoDates`,
-        {
-          params: { selectedJCDateRange: dateRange },
-        },
-      );
-      setEmiJCTableData(testingJCResponse.data);
-    } catch (error) {
-      console.error("Error fetching JC data:", error);
-    }
-  };
-
   // To clear the selected dates or date ranges.
   const handleJCDateRangeClear = () => {
     setSelectedJCDateRange(null);
-    setEmiJCTableData(originalEmiJCTableData);
   };
 
   const editSelectedJC = (item) => {
@@ -528,9 +495,16 @@ export default function EMIJCDashboard() {
           display: "flex",
           justifyContent: { xs: "center", md: "flex-end" },
           alignItems: "center",
+          gap: 1,
+          mb: "10px",
           mt: { xs: 2, md: 0 }, // Add some margin top on small screens
         }}
       >
+        {canExport && (
+          <Button variant="outlined" startIcon={<FileDownloadIcon />} disabled={!shownIds.length} onClick={() => setOpenExport(true)}>
+            Export{shownTicked.length ? ` (${shownTicked.length})` : ""}
+          </Button>
+        )}
         <Button
           sx={{
             borderRadius: 1,
@@ -539,7 +513,6 @@ export default function EMIJCDashboard() {
             borderColor: "black",
             padding: { xs: "8px 16px", md: "6px 12px" }, // Adjust padding for different screen sizes
             fontSize: { xs: "0.875rem", md: "1rem" }, // Adjust font size for different screen sizes
-            mb: "10px",
           }}
           variant="contained"
           color="primary"
@@ -621,6 +594,7 @@ export default function EMIJCDashboard() {
 
             <Grid item xs={12} md={4} container justifyContent="flex-start">
               <DateRangeFilter
+                key={rangeKey}
                 onClickDateRangeSelectDoneButton={handleJCDateRangeChange}
                 onClickDateRangeSelectClearButton={handleJCDateRangeClear}
               />
@@ -633,11 +607,7 @@ export default function EMIJCDashboard() {
         </Grid>
         {(searching || searchInfo) && (
           <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-            {searching
-              ? `Searching the job cards of ${jcSearchPeriod?.label || "this period"}...`
-              : searchInfo.error
-                ? "The search failed. Try again."
-                : `Search results in ${jcSearchPeriod?.label || "this period"}: ${searchResults.length}${searchInfo.more ? "+ (showing the latest 300)" : ""} job card(s) for "${searchInfo.query}". Clear the search to see every job card of the period.`}
+            {searchText(searching, searchInfo, searchResults?.length || 0, jcSearchPeriod)}
           </Typography>
         )}
 
@@ -674,6 +644,10 @@ export default function EMIJCDashboard() {
                   columns={columns}
                   sx={{ "&:hover": { cursor: "pointer" } }}
                   onRowClick={(params) => openSelectedRowJCData(params.row)}
+                  checkboxSelection={canExport}
+                  disableRowSelectionOnClick
+                  rowSelectionModel={tickedIds}
+                  onRowSelectionModelChange={setTickedIds}
                   pageSizeOptions={[25, 50, 100]}
                 />
               </Box>
@@ -714,6 +688,22 @@ export default function EMIJCDashboard() {
           </Grid>
         </Grid>
       </Card>
+
+      {openExport && (
+        <JobcardExportDialog
+          lab="ts2"
+          shownIds={shownIds}
+          tickedIds={shownTicked}
+          shownLabel={[
+            jcSearchPeriod?.label,
+            statusFilter && `status ${statusFilter}`,
+            searchInfo && `search "${searchInfo.query}"${searchInfo.more ? ", latest 300 only" : ""}`,
+          ]
+            .filter(Boolean)
+            .join(", ")}
+          onClose={() => setOpenExport(false)}
+        />
+      )}
 
       {/* Delete Confirmation Dialog */}
       <ConfirmationDialog

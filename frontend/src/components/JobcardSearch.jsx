@@ -22,6 +22,19 @@ export function searchPeriod(year, month, dateRange) {
   return { from: `${y}-${pad(m)}-01`, to: `${y}-${pad(m)}-${pad(last)}`, label: `${MONTHS[m - 1]} ${y}` };
 }
 
+/** What the search found, as the line under the filters */
+export function searchText(searching, info, count, period) {
+  const where = period?.label || "this period";
+  if (searching) return `Searching the job cards of ${where}...`;
+  if (!info) return "";
+  if (info.error) return "The search failed. Try again.";
+  if (!count && info.elsewhere?.length) {
+    const months = info.elsewhere.map((m) => `${MONTHS[m.month - 1]} ${m.year} (${m.n})`).join(", ");
+    return `Nothing for "${info.query}" in ${where}, but found in: ${months}. Choose that year and month to see it.`;
+  }
+  return `Search results in ${where}: ${count}${info.more ? "+ (showing the latest 300)" : ""} job card(s) for "${info.query}". Clear the search to see every job card of the period.`;
+}
+
 export const JC_SEARCH_FIELDS = [
   ["all", "All fields"],
   ["jc", "JC number"],
@@ -32,6 +45,8 @@ export const JC_SEARCH_FIELDS = [
   ["test", "Test name / standard"],
   ["chamber", "Test chamber"],
   ["srf", "SRF / PO number"],
+  ["owner", "Owner / support staff"],
+  ["report", "Report number"],
 ];
 
 /**
@@ -59,7 +74,7 @@ export default function JobcardSearch({ lab, period, onResults, onSearching }) {
     const t = setTimeout(() => {
       axios
         .get(`${serverBaseAddress}/api/jobcards/search`, { params: { lab, field, q, from, to } })
-        .then((r) => mine === seq.current && onResults(r.data.rows || [], { more: !!r.data.more, query: q, field }))
+        .then((r) => mine === seq.current && onResults(r.data.rows || [], { more: !!r.data.more, elsewhere: r.data.elsewhere || [], query: q, field }))
         .catch(() => mine === seq.current && onResults([], { error: true, query: q, field }))
         .finally(() => mine === seq.current && onSearching?.(false));
     }, 350);

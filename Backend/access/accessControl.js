@@ -29,7 +29,7 @@ const MENU_KEYS = [
   "user_management", "ai_compare", "enquiry_automation",
   // Not side-menu items: other things a department / role may see, ticked in the same table
   // (frontend menuCatalog.jsx ACCESS_ITEMS)
-  "ts1_jc_test_tables",
+  "ts1_jc_test_tables", "jc_export",
 ];
 const MENU_GROUPS = ["general", "sales", "ts1", "ts2", "setup", "projects", "admin"];
 const ENQUIRY_SCOPES = ["all", "TS1", "TS2", "none"];
@@ -122,6 +122,8 @@ const NEW_MENUS = [
   // The EUT / test tables in the TS1 job card preview: the departments that saw them before it
   // could be ticked (Administration always sees them)
   ["ts1_jc_test_tables", ["TS1 Testing", "Reports & Scrutiny", "Accounts"]],
+  // Export of TS1 / TS2 job cards to Excel (customer contacts in bulk, so not every department)
+  ["jc_export", ["Accounts", "Marketing", "Reports & Scrutiny"], ["Lab Manager"]],
   // Leads & Follow-ups: the sales teams
   ["sales_leads", ["Marketing", "Accounts"]],
 ];

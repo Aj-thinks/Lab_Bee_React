@@ -21,7 +21,10 @@ import axios from "axios";
 import { getCurrentMonthYear } from "../functions/UtilityFunctions";
 import { DataGrid } from "@mui/x-data-grid";
 import DateRangeFilter from "../common/DateRangeFilter";
-import JobcardSearch, { searchPeriod } from "../components/JobcardSearch";
+import JobcardExportDialog from "../components/JobcardExportDialog";
+import { hasAccess } from "../Pages/menuCatalog";
+import FileDownloadIcon from "@mui/icons-material/FileDownload";
+import JobcardSearch, { searchPeriod, searchText } from "../components/JobcardSearch";
 import dayjs from "dayjs";
 import EmptyCard from "../common/EmptyCard";
 import Loader from "../common/Loader";
@@ -44,6 +47,8 @@ const STATUS_COLORS = {
   "Closed": "success",
 };
 
+const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]; // as the API takes them
+
 export default function JCHome() {
   const location = useLocation();
 
@@ -53,13 +58,9 @@ export default function JCHome() {
 
   const [jcTableData, setJcTableData] = useState([]); //fetch data from the database & to show inside a table
 
-  const [originalJcTableData, setOriginalJcTableData] = useState([]);
-
   const [loading, setLoading] = useState(true); //To show loading label
 
   const [error, setError] = useState(null); //To show error label
-
-  const [filterRow, setFilterRow] = useState([]); //To filter out the table based on search
 
   const [refresh, setRefresh] = useState(false);
   // Reports of each job card in the table (stage counts, overdue, waiting on me)
@@ -74,8 +75,12 @@ export default function JCHome() {
   const [availableMonths, setAvailableMonths] = useState([]);
 
   const [selectedJCDateRange, setSelectedJCDateRange] = useState(null);
+  const [rangeKey, setRangeKey] = useState(0);
 
-  // Search of all job cards (any month): null = not searching, the month view is shown
+  const [tickedIds, setTickedIds] = useState([]); // rows ticked for the export
+  const [openExport, setOpenExport] = useState(false);
+
+  // Search in the period shown: null = not searching, all its job cards are shown
   const [searchResults, setSearchResults] = useState(null);
   const [searchInfo, setSearchInfo] = useState(null);
   const [searching, setSearching] = useState(false);
@@ -129,6 +134,7 @@ export default function JCHome() {
 
   const { loggedInUserDepartment, access } = useContext(UserContext);
   const canSeeDashboard = !!access?.isAdmin; // the JC Dashboard is for Administration only
+  const canExport = hasAccess(access, "jc_export");
   const canSeeAllocation =
     !!access?.isAdmin || !!access?.menus?.includes("ts1_jc_allocation");
 
@@ -245,75 +251,30 @@ export default function JCHome() {
   // Everyone who can open TS1 job cards (menu access) sees their details
   const primaryJCDetails = primaryTS1JCDetailsToPreview;
 
-  // Simulate fetching jc data from the database
+  // The job cards of the chosen date range, else of the month
   useEffect(() => {
-    // Don't fetch data if no valid month or year is selected
-    if (!jcMonth || !jcYear) {
-      setLoading(false);
+    const monthName = MONTH_NAMES[jcMonth - 1]; // none until the months are loaded
+    if (!selectedJCDateRange && (!monthName || !jcYear)) {
       setJcTableData([]);
-      setOriginalJcTableData([]);
-      return;
+      return undefined;
     }
-
-    // Convert month number to short month name format expected by API (if needed)
-    const monthNames = [
-      "Jan",
-      "Feb",
-      "Mar",
-      "Apr",
-      "May",
-      "Jun",
-      "Jul",
-      "Aug",
-      "Sep",
-      "Oct",
-      "Nov",
-      "Dec",
-    ];
-    const monthName = monthNames[jcMonth - 1];
-
-    // Safety check for valid month name
-    if (!monthName) {
-      setLoading(false);
-      setJcTableData([]);
-      setOriginalJcTableData([]);
-      return;
-    }
-
-    let requiredAPIdata = {
-      _fields:
-        "jc_number,  jc_open_date, company_name,  jc_status, jc_closed_date, last_updated_by",
-      year: jcYear,
-      month: monthName,
+    let live = true; // a slow answer for a period left meanwhile is dropped
+    const request = selectedJCDateRange
+      ? axios.get(`${serverBaseAddress}/api/getPrimaryTestingJCDataBwTwoDates`, { params: { selectedJCDateRange } })
+      : axios.get(`${serverBaseAddress}/api/getPrimaryJCDataOfTS1`, { params: { year: jcYear, month: monthName } });
+    request
+      .then((r) => live && setJcTableData(r.data))
+      .catch((err) => {
+        console.error("Failed to fetch the job cards", err);
+        if (!live) return;
+        if (selectedJCDateRange) toast.error("Could not load the job cards");
+        else setError(err);
+      })
+      .finally(() => live && setLoading(false));
+    return () => {
+      live = false;
     };
-
-    const urlParameters = new URLSearchParams(requiredAPIdata).toString();
-
-    const getTestingJcURL =
-      `${serverBaseAddress}/api/getPrimaryJCDataOfTS1?` + urlParameters;
-
-    ///////////////////////////////////////////////////////
-
-    if (filterRow.length > 0) {
-      setFilterRow(filterRow);
-    } else {
-      const fetchJCDataFromDatabase = async () => {
-        try {
-          // Fetch the Testing JC's
-          const testingJcResponse = await axios.get(getTestingJcURL);
-          setJcTableData(testingJcResponse.data);
-          setOriginalJcTableData(testingJcResponse.data);
-
-          setLoading(false);
-        } catch (error) {
-          console.error("Failed to fetch the data", error);
-          setError(error);
-          setLoading(false);
-        }
-      };
-      fetchJCDataFromDatabase();
-    }
-  }, [jcYear, jcMonth, availableMonths, filterRow, refresh, location.state]);
+  }, [jcYear, jcMonth, selectedJCDateRange, refresh, location.state]);
 
   // Initial data fetching - get all years only
   useEffect(() => {
@@ -682,17 +643,28 @@ export default function JCHome() {
       : filteredJcData,
   );
 
+  // Export: the ticked job cards that are in the table, or all in the table
+  const shownIds = ts1JcDataWithSerialNumbers.map((row) => row.id);
+  const shownTicked = tickedIds.filter((id) => shownIds.includes(id));
+
+  // The month view again (the search follows it). The date range button keeps its own text, so
+  // it is made anew to show that no range is chosen
+  const leaveDateRange = () => {
+    if (selectedJCDateRange) setRangeKey((k) => k + 1);
+    setSelectedJCDateRange(null);
+  };
+
   // on changing the month-year selection:
   const handleYearOfJC = (event) => {
     const newYear = event.target.value;
     setJCYear(newYear);
-    setSelectedJCDateRange(null); // the month view again (and the search follows it)
+    leaveDateRange();
     // Month update will be handled by useEffect above
   };
 
   const handleMonthOfJC = (event) => {
     setJCMonth(event.target.value);
-    setSelectedJCDateRange(null);
+    leaveDateRange();
   };
 
   const openSelectedRowJCData = (item) => {
@@ -717,35 +689,17 @@ export default function JCHome() {
         "YYYY-MM-DD",
       )} - ${dayjs(selectedJCDateRange.endDate).format("YYYY-MM-DD")}`;
       setSelectedJCDateRange(formattedDateRange);
-      fetchJCDataBetweenTwoDates(formattedDateRange);
     } else {
       console.log("Invalid date range format");
       return null;
     }
   };
 
-  // function with api address to fetch the JC details between the two date ranges:
-  const fetchJCDataBetweenTwoDates = async (dateRange) => {
-    try {
-      const testingJCResponse = await axios.get(
-        `${serverBaseAddress}/api/getPrimaryTestingJCDataBwTwoDates`,
-        {
-          params: { selectedJCDateRange: dateRange },
-        },
-      );
-      setJcTableData(testingJCResponse.data);
-    } catch (error) {
-      console.error("Error fetching JC data:", error);
-    }
-  };
-
   // To clear the selected dates or date ranges.
   const handleJCDateRangeClear = () => {
     setSelectedJCDateRange(null);
-    setJcTableData(originalJcTableData);
   };
 
-  // Search results of all job cards (null: back to the month view)
   // The search looks in the period shown: the date range if one is picked, else the month
   const jcSearchPeriod = searchPeriod(jcYear, jcMonth, selectedJCDateRange);
   const onSearchResults = (rows, info = null) => {
@@ -893,6 +847,11 @@ export default function JCHome() {
               JC Dashboard
             </Button>
           )}
+          {canExport && (
+            <Button variant="outlined" startIcon={<FileDownloadIcon />} disabled={!shownIds.length} onClick={() => setOpenExport(true)}>
+              Export{shownTicked.length ? ` (${shownTicked.length})` : ""}
+            </Button>
+          )}
           <Button
             variant="contained"
             startIcon={<AddIcon />}
@@ -965,6 +924,7 @@ export default function JCHome() {
 
             <Grid item xs={12} md={4} container justifyContent="flex-start">
               <DateRangeFilter
+                key={rangeKey}
                 onClickDateRangeSelectDoneButton={handleJCDateRangeChange}
                 onClickDateRangeSelectClearButton={handleJCDateRangeClear}
               />
@@ -982,11 +942,7 @@ export default function JCHome() {
         </Grid>
         {(searching || searchInfo) && (
           <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-            {searching
-              ? `Searching the job cards of ${jcSearchPeriod?.label || "this period"}...`
-              : searchInfo.error
-                ? "The search failed. Try again."
-                : `Search results in ${jcSearchPeriod?.label || "this period"}: ${searchResults.length}${searchInfo.more ? "+ (showing the latest 300)" : ""} job card(s) for "${searchInfo.query}". Clear the search to see every job card of the period.`}
+            {searchText(searching, searchInfo, searchResults?.length || 0, jcSearchPeriod)}
           </Typography>
         )}
 
@@ -1019,6 +975,10 @@ export default function JCHome() {
                   sx={{ "&:hover": { cursor: "pointer" } }}
                   // onRowClick={(params) => editSelectedJC(params.row)}
                   onRowClick={(params) => openSelectedRowJCData(params.row)}
+                  checkboxSelection={canExport}
+                  disableRowSelectionOnClick
+                  rowSelectionModel={tickedIds}
+                  onRowSelectionModelChange={setTickedIds}
                   pageSize={5}
                   rowsPerPageOptions={[5, 10, 20]}
                 />
@@ -1066,6 +1026,22 @@ export default function JCHome() {
           />
         )}
       </Card>
+
+      {openExport && (
+        <JobcardExportDialog
+          lab="ts1"
+          shownIds={shownIds}
+          tickedIds={shownTicked}
+          shownLabel={[
+            jcSearchPeriod?.label,
+            statusFilter && `status ${statusFilter}`,
+            searchInfo && `search "${searchInfo.query}"${searchInfo.more ? ", latest 300 only" : ""}`,
+          ]
+            .filter(Boolean)
+            .join(", ")}
+          onClose={() => setOpenExport(false)}
+        />
+      )}
 
       {/* Delete Confirmation Dialog */}
       <ConfirmationDialog

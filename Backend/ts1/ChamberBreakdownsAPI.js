@@ -12,6 +12,7 @@
 const dayjs = require("dayjs");
 const { db } = require("../db");
 const { accessOf } = require("../access/accessControl");
+const { loadMachines, coveredHours } = require("./machines");
 
 const query = (sql, params) => db.promise().query(sql, params).then(([rows]) => rows);
 const fail = (status, message) => Object.assign(new Error(message), { status });
@@ -568,24 +569,32 @@ async function dashboard(req) {
   const inRange = (d) => !!d && !dayjs(d).isBefore(since) && !dayjs(d).isAfter(until);
   const yearAgo = now.subtract(365, "day");
 
-  const [all, chambers, spares] = await Promise.all([
+  const [all, chambers, spares, finder] = await Promise.all([
     loadBreakdowns(me),
     query("SELECT id, chamber_name, chamber_id, chamber_status FROM chamber_calibration"),
     loadSpares(me),
+    loadMachines(),
   ]);
   const open = all.filter((b) => b.status !== "closed");
   const inPeriod = all.filter((b) => inRange(b.failed_at));
-  // Hours each breakdown kept its chamber down inside the period
+  // The time each breakdown kept its chamber down inside the period: [from, to], or null
   const downIn = (b) => {
-    const from = dayjs(b.failed_at).isBefore(since) ? since : dayjs(b.failed_at);
-    let to = b.repaired_at ? dayjs(b.repaired_at) : now;
-    if (to.isAfter(until)) to = until;
-    return to.isBefore(since) || from.isAfter(until) ? 0 : Math.max(to.diff(from, "hour", true), 0);
+    const from = Math.max(dayjs(b.failed_at).valueOf(), since.valueOf());
+    const to = Math.min(b.repaired_at ? dayjs(b.repaired_at).valueOf() : now.valueOf(), until.valueOf());
+    return to > from ? [from, to] : null;
   };
-  const touching = all.filter((b) => downIn(b) > 0);
+  // Hours down; two breakdowns of one chamber at the same time are not counted twice
+  const downHours = (list) => coveredHours(list.map(downIn).filter(Boolean));
+  const touching = all.filter(downIn);
   const repaired = all.filter((b) => b.repaired_at && inRange(b.repaired_at));
   const repairHours = repaired.map((b) => b.downtime_hours);
-  const totalDown = touching.reduce((s, b) => s + downIn(b), 0);
+  const totalDown = [...new Set(touching.map((b) => b.chamber_id))].reduce((s, id) => s + downHours(touching.filter((b) => b.chamber_id === id)), 0);
+  // Availability is that of the machines (Chamber Specs), not of the tapes, gauges and sensors
+  // that are in Chamber Calibration too
+  const machines = finder.machines.filter((m) => m.active);
+  const calibrationRow = new Map(chambers.map((c) => [c.id, c]));
+  const machinesOf = (b) => finder.ofCalibration(calibrationRow.get(b.chamber_id) || { chamber_name: b.chamber_name });
+  const machineDown = machines.reduce((s, m) => s + downHours(touching.filter((b) => machinesOf(b).includes(m))), 0);
   const partsCost = (b) => b.parts.reduce((s, p) => s + (p.unit_cost || 0) * p.qty, 0);
 
   const unit = days <= 31 ? "day" : days <= 183 ? "week" : "month";
@@ -601,7 +610,7 @@ async function dashboard(req) {
   const perChamber = chambers
     .map((c) => {
       const failures = inPeriod.filter((b) => b.chamber_id === c.id);
-      const down = touching.filter((b) => b.chamber_id === c.id).reduce((s, b) => s + downIn(b), 0);
+      const down = downHours(touching.filter((b) => b.chamber_id === c.id));
       const fixed = repaired.filter((b) => b.chamber_id === c.id);
       return {
         id: c.id,
@@ -664,7 +673,7 @@ async function dashboard(req) {
       repaired: repaired.length,
       down_hours: round(totalDown),
       mttr_hours: repairHours.length ? round(repairHours.reduce((s, x) => s + x, 0) / repairHours.length) : null,
-      availability: chambers.length ? round(Math.max(0, 1 - totalDown / (periodHours * chambers.length)) * 100) : null,
+      availability: machines.length ? round(Math.max(0, 1 - machineDown / (periodHours * machines.length)) * 100) : null,
       costs,
     },
     trend: [...slots.values()],

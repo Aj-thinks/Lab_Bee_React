@@ -2,12 +2,12 @@ import axios from "axios";
 import { saveAs } from "file-saver";
 
 /**
- * Downloads an Excel export from the server (GET url with params) and saves it under the
- * name the server gives. Throws an Error with the server's message when it fails.
+ * Downloads an Excel export from the server (GET url with params, or POST when there is a
+ * body) and saves it under the name the server gives. Throws an Error with the server's message when it fails.
  */
-export default async function downloadExport(url, params, fallbackName = "export.xlsx") {
+export default async function downloadExport(url, params, fallbackName = "export.xlsx", body = null) {
   try {
-    const res = await axios.get(url, { params, responseType: "blob" });
+    const res = await (body ? axios.post(url, body, { params, responseType: "blob" }) : axios.get(url, { params, responseType: "blob" }));
     const disposition = res.headers["content-disposition"] || "";
     const name = /filename="?([^"]+)"?/.exec(disposition)?.[1] || fallbackName;
     saveAs(res.data, name);

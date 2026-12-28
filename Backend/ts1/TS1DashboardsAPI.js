@@ -8,6 +8,7 @@ const dayjs = require("dayjs");
 const { db } = require("../db");
 const { whoIs, collect, getSettings, STAGES } = require("./TS1ReportWorkflowAPI");
 const { sendWorkbook } = require("../services/excelExport");
+const { loadMachines } = require("./machines");
 
 const query = (sql, params) => db.promise().query(sql, params).then(([rows]) => rows);
 
@@ -276,6 +277,9 @@ async function jobcardsDashboard(req) {
      FROM tests_details t JOIN bea_jobcards j ON j.jc_number = t.jc_number
      WHERE j.jc_category = 'TS1' AND t.startDate IS NOT NULL`,
   );
+  // TCC-1 and TCC-01 are one chamber, "VIB-1 & VIB-2" two
+  const finder = await loadMachines();
+  const chambersOf = (t) => finder.of(t.testChamber).map((m) => m.name);
   // Search: job cards that match, with all their tests; and tests that match, with their job cards
   const testMatches = (t) => has(t.testName, t.testCategory, t.testChamber, t.testStartedBy, t.testEndedBy);
   const cardMatches = new Set(allJobcards.filter((j) => has(j.jc_number, j.company_name, j.type_of_request, j.report_type, j.jc_owner)).map((j) => j.jc_number));
@@ -314,12 +318,15 @@ async function jobcardsDashboard(req) {
   const group = (keyOf, limit) => {
     const m = new Map();
     for (const t of periodTests) {
-      const k = String(keyOf(t) || "").trim() || "Not given";
-      const g = m.get(k) || { name: k, tests: 0, hours: 0, jcs: new Set() };
-      g.tests += 1;
-      g.hours += hoursOf(t);
-      g.jcs.add(t.jc_number);
-      m.set(k, g);
+      const keys = [].concat(keyOf(t)); // one name, or several (both shakers)
+      for (const key of keys.length ? keys : [""]) {
+        const k = String(key || "").trim() || "Not given";
+        const g = m.get(k) || { name: k, tests: 0, hours: 0, jcs: new Set() };
+        g.tests += 1;
+        g.hours += hoursOf(t);
+        g.jcs.add(t.jc_number);
+        m.set(k, g);
+      }
     }
     return [...m.values()]
       .map(({ jcs, hours, ...g }) => ({ ...g, hours: round(hours), jobcards: jcs.size, value: g.tests }))
@@ -377,7 +384,7 @@ async function jobcardsDashboard(req) {
       status_running: statusCount("Running"),
       status_completed: statusCount("Test Completed"),
       running_tests: running.length,
-      chambers_busy: new Set(running.map((t) => t.testChamber).filter(Boolean)).size,
+      chambers_busy: new Set(running.flatMap(chambersOf)).size,
       ready_to_close: readyToClose.length,
       over_30_days: openCards.filter((j) => ageOf(j) > 30).length,
       unassigned: unassigned.length,
@@ -406,7 +413,7 @@ async function jobcardsDashboard(req) {
     trend: trend.list(),
     categories: group((t) => t.testCategory, 50),
     test_names: group((t) => t.testName, 500),
-    chambers: group((t) => t.testChamber, 50),
+    chambers: group((t) => (chambersOf(t).length ? chambersOf(t) : t.testChamber), 50),
     customers: group((t) => t.company_name, 500),
     engineers: [...engineers.values()].sort((a, b) => b.started + b.ended - (a.started + a.ended)),
     owners: [...owners.values()].sort((a, b) => b.open - a.open || b.closed - a.closed),

@@ -327,6 +327,12 @@ export const ACCESS_ITEMS = [
     hint: "See the EUT Details, Test Details and Tests Performed tables in the TS1 job card preview, and edit the job card (Edit button and the report buttons on test rows)",
     icon: <TableChartIcon />,
   },
+  {
+    key: "jc_export",
+    label: "TS1 / TS2 job cards: export to Excel",
+    hint: "The Export button on the TS1 and TS2 job card dashboards (needs that lab's Job Cards menu too). The file can hold customer contact details of many job cards",
+    icon: <TableChartIcon />,
+  },
 ];
 
 // May this user see an ACCESS_ITEMS item? (Administration always may)

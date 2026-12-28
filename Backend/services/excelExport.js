@@ -12,17 +12,18 @@ const headerOf = (key) =>
     .trim()
     .replace(/\b\w/g, (c) => c.toUpperCase());
 
-// A value Excel can hold: dates stay dates, objects become JSON text
+// A value Excel can hold: dates stay dates, objects become JSON text. ExcelJS writes a date's
+// UTC time, so it is moved by the time zone for the sheet to show the time as entered.
 const cellOf = (v) => {
   if (v === null || v === undefined) return "";
-  if (v instanceof Date) return Number.isNaN(v.getTime()) ? "" : v;
+  if (v instanceof Date) return Number.isNaN(v.getTime()) ? "" : new Date(v.getTime() - v.getTimezoneOffset() * 60000);
   if (Buffer.isBuffer(v)) return "";
   if (typeof v === "object") return JSON.stringify(v);
   return v;
 };
 
 /**
- * sheets: [{ name, rows: [{...}], exclude?: [keys], columns?: [keys in order] }]
+ * sheets: [{ name, rows: [{...}], exclude?: [keys], columns?: [keys in order], headers?: {key: header} }]
  * Sends an .xlsx file named fileName.
  */
 async function sendWorkbook(res, fileName, sheets) {
@@ -38,14 +39,17 @@ async function sendWorkbook(res, fileName, sheets) {
       ws.addRow(["No data for the chosen period"]);
       continue;
     }
-    ws.columns = keys.map((k) => ({ header: headerOf(k), key: k, width: Math.min(Math.max(headerOf(k).length + 2, 12), 40) }));
+    const header = (k) => sheet.headers?.[k] || headerOf(k);
+    ws.columns = keys.map((k) => ({ header: header(k), key: k, width: Math.min(Math.max(header(k).length + 2, 12), 40) }));
     for (const r of rows) ws.addRow(Object.fromEntries(keys.map((k) => [k, cellOf(r[k])])));
     ws.getRow(1).font = { bold: true, color: { argb: "FFFFFFFF" } };
     ws.getRow(1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF476F95" } };
     ws.views = [{ state: "frozen", ySplit: 1 }];
     ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: keys.length } };
     keys.forEach((k, i) => {
-      if (rows.some((r) => r[k] instanceof Date)) ws.getColumn(i + 1).numFmt = "dd-mm-yyyy hh:mm";
+      const dates = rows.map((r) => r[k]).filter((v) => v instanceof Date);
+      const dayOnly = dates.every((d) => !d.getHours() && !d.getMinutes());
+      if (dates.length) ws.getColumn(i + 1).numFmt = dayOnly ? "dd-mm-yyyy" : "dd-mm-yyyy hh:mm";
     });
   }
   res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");

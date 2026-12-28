@@ -23,6 +23,7 @@ import {
   Assessment,
   Clear,
   FileDownload,
+  BuildCircle,
 } from "@mui/icons-material";
 import { DataGrid } from "@mui/x-data-grid";
 import {
@@ -184,6 +185,12 @@ const ChamberRunHours = () => {
       renderCell: (params) => (
         <Typography variant="body2" fontWeight="bold" color="primary.main">
           {params.value}
+          {!params.row.listed && (
+            <Typography variant="caption" color="text.secondary" component="span">
+              {" "}
+              (not in Chamber Specs)
+            </Typography>
+          )}
         </Typography>
       ),
     },
@@ -263,6 +270,31 @@ const ChamberRunHours = () => {
       ),
     },
     {
+      field: "downtimeHours",
+      headerName: "Downtime",
+      description: "Hours broken down, from Breakdowns & Spares",
+      width: 130,
+      align: "center",
+      headerAlign: "center",
+      headerClassName: "custom-header-color",
+      renderCell: (params) => (
+        <Typography variant="body2" color={params.value ? "error.main" : "text.secondary"}>
+          {params.value ? `${params.value}h (${params.row.breakdowns})` : "–"}
+        </Typography>
+      ),
+    },
+    {
+      field: "availabilityPercent",
+      headerName: "Availability %",
+      width: 140,
+      align: "center",
+      headerAlign: "center",
+      headerClassName: "custom-header-color",
+      renderCell: (params) => (
+        <Typography variant="body2">{params.value == null ? "–" : `${params.value}%`}</Typography>
+      ),
+    },
+    {
       field: "avgRunHoursPerMonth",
       headerName: "Avg Hours/Month",
       width: 150,
@@ -336,6 +368,9 @@ const ChamberRunHours = () => {
       "Last Test": chamber.lastTestMonth,
       "Utilization %": chamber.utilizationPercent,
       "Utilization Level": chamber.utilizationLevel,
+      "Breakdowns": chamber.breakdowns,
+      "Downtime (hours)": chamber.downtimeHours,
+      "Availability %": chamber.availabilityPercent,
       "Avg Hours/Month": chamber.avgRunHoursPerMonth,
     }));
 
@@ -344,7 +379,7 @@ const ChamberRunHours = () => {
     XLSX.utils.book_append_sheet(workbook, worksheet, "Chamber Run Hours");
 
     const chamberSuffix =
-      selectedChamber !== "all" ? `_${selectedChamber}` : "_all-chambers";
+      selectedChamber !== "all" ? `_${filteredChambers[0]?.name}` : "_all-chambers";
     const dateSuffix =
       dateRange.startDate || dateRange.endDate
         ? `_${dateRange.startDate || "start"}_to_${dateRange.endDate || "end"}`
@@ -379,11 +414,8 @@ const ChamberRunHours = () => {
     addSerialNumbersToRows(filteredChambers);
 
   // Get available chamber options from loaded data
-  const availableChamberOptions =
-    data?.chambers?.map((chamber) => ({
-      value: chamber.id,
-      label: chamber.name,
-    })) || [];
+  // (every chamber, also while one is selected)
+  const availableChamberOptions = data?.options || [];
 
   // Get summary data
   const summary = data?.summary || {
@@ -440,7 +472,8 @@ const ChamberRunHours = () => {
     },
   ];
 
-  if (loading) {
+  // only the first time: later the filters stay in place while the figures load
+  if (loading && !data) {
     return (
       <Box
         sx={{
@@ -471,6 +504,13 @@ const ChamberRunHours = () => {
             ? `Data Period: ${summary?.dateRange?.start || dateRange.startDate} to ${summary?.dateRange?.end || dateRange.endDate}`
             : "Comprehensive lifetime statistics for all chambers"}
         </Typography>
+        <Typography variant="caption" color="text.secondary">
+          Names of the same chamber (TCC-1, TCC-01) are added together, and a test on VIB-1 &amp; VIB-2 counts for both. Only the hours
+          inside the period count. Utilization: the share of the period the chamber was running; tests in it at the same time count once.
+          {summary.testsWithoutStart
+            ? ` ${summary.testsWithoutStart} test(s) with a duration but no start date are not counted.`
+            : ""}
+        </Typography>
       </Box>
 
       {error && (
@@ -481,7 +521,7 @@ const ChamberRunHours = () => {
 
       {/* KPI Cards */}
       <Grid container spacing={3} sx={{ mb: 3 }}>
-        <Grid item xs={12} md={3}>
+        <Grid item xs={12} sm={6} md>
           <KPICard
             title="Total Chambers"
             value={summary.totalChambers}
@@ -490,11 +530,11 @@ const ChamberRunHours = () => {
             subtitle={
               hasActiveDateFilter
                 ? "For selected period"
-                : "All active chambers"
+                : "All active chambers, also idle ones"
             }
           />
         </Grid>
-        <Grid item xs={12} md={3}>
+        <Grid item xs={12} sm={6} md>
           <KPICard
             title="Total Run Hours"
             value={`${summary.totalRunHours}h`}
@@ -507,16 +547,29 @@ const ChamberRunHours = () => {
             }
           />
         </Grid>
-        <Grid item xs={12} md={3}>
+        <Grid item xs={12} sm={6} md>
           <KPICard
             title="Average Utilization"
             value={`${summary.avgUtilization || 0}%`}
             icon={<Speed />}
             color="#2196f3"
-            subtitle="Fleet efficiency"
+            subtitle="Of 24 hours a day, all chambers"
           />
         </Grid>
-        <Grid item xs={12} md={3}>
+        <Grid item xs={12} sm={6} md>
+          <KPICard
+            title="Total Downtime"
+            value={`${summary.downtimeHours || 0}h`}
+            icon={<BuildCircle />}
+            color="#d32f2f"
+            subtitle={
+              summary.avgAvailability == null
+                ? "From Breakdowns & Spares"
+                : `Average availability ${summary.avgAvailability}%`
+            }
+          />
+        </Grid>
+        <Grid item xs={12} sm={6} md>
           <KPICard
             title="Total Tests"
             value={summary.totalTests}
@@ -683,7 +736,7 @@ const ChamberRunHours = () => {
       <Card>
         <CardContent>
           <Typography variant="h6" sx={{ mb: 2 }}>
-            Chamber Details - Sorted by Utilization
+            Chamber Details - Sorted by Run Hours
           </Typography>
           {filteredChambers.length === 0 ? (
             <EmptyCard message={emptyStateMessage} />
