@@ -123,10 +123,10 @@ const processMessage = async (graphMessageId, { dryRun = false } = {}) => {
 
 const MAX_ATTEMPTS = 3;
 
-//Process all mails received since `since` (oldest first, so a forward comes after
-//the mail it forwards), then retry mails whose earlier analysis failed.
+//Process the mails received since `since` (all, or only the newest `top`), oldest first so
+//a forward comes after the mail it forwards, then retry mails whose earlier analysis failed.
 //Returns counts and token usage. `onMail(result)` is called for every mail.
-const runIntakeOnce = async ({ since, top = 100, dryRun = false, onMail = () => {} }) => {
+const runIntakeOnce = async ({ since, top = null, dryRun = false, onMail = () => {} }) => {
   const messages = (await graph.listMessages({ since, top })).reverse();
   const summary = { seen: messages.length, counts: {}, input: 0, output: 0 };
 

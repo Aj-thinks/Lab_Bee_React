@@ -112,14 +112,17 @@ const graphGetRaw = async (path, mailbox = process.env.RFQ_MAILBOX) => {
   return Buffer.from(await res.arrayBuffer());
 };
 
-//List messages in a folder received after `since` (newest first).
+const PAGE_SIZE = 100;
+
+//List messages in a folder received after `since` (newest first). `top` = only the
+//newest ones; top: null = all of them, page by page.
 const listMessages = async ({
   folder = "inbox",
   since = null,
   top = 25,
 } = {}) => {
   const params = {
-    $top: String(top),
+    $top: String(top || PAGE_SIZE),
     $orderby: "receivedDateTime desc",
     $select:
       "id,internetMessageId,conversationId,subject,from,toRecipients,receivedDateTime,hasAttachments,isRead,bodyPreview",
@@ -127,8 +130,15 @@ const listMessages = async ({
   if (since) {
     params.$filter = `receivedDateTime ge ${new Date(since).toISOString()}`;
   }
-  const data = await graphGet(`/mailFolders/${folder}/messages`, params);
-  return data.value;
+  const path = `/mailFolders/${folder}/messages`;
+  let data = await graphGet(path, params);
+  const messages = data.value;
+  while (!top && data["@odata.nextLink"]) {
+    const next = new URL(data["@odata.nextLink"]).searchParams;
+    data = await graphGet(path, Object.fromEntries(next));
+    messages.push(...data.value);
+  }
+  return messages;
 };
 
 //A mail gets a new Graph id when it is moved to another folder: find its present id
