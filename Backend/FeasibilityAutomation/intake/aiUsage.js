@@ -17,6 +17,7 @@ const FEATURES = {
   email_intake: "Email reading",
   test_lines: "Test lines",
   customer_profile: "Customer details",
+  customer_reply: "Customer replies",
   scope_classifier: "NABL scope types",
   other: "Other",
 };

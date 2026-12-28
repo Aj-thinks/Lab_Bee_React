@@ -541,7 +541,7 @@ function markRepeats(lines, tests) {
   const used = new Map(); // later email -> earlier lines already matched
   for (const l of byTime) {
     const t = rows.get(l.test_id);
-    if (!l.test_type_id || l.excluded || t.split_from || t.requested_as) continue;
+    if (!l.test_type_id || l.excluded || t.split_from || t.requested_as || t.source === "reply: one more") continue; // "one more": see replyReader.js
     const time = new Date(t.created_at).getTime();
     const taken = used.get(time) || new Set();
     const first = seen.find((s) => time - s.time > 60000 && s.line.test_type_id === l.test_type_id && !taken.has(s.line.test_id) && (!t.eut_id || !s.eut || s.eut === t.eut_id));

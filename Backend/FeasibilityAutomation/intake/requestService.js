@@ -5,7 +5,8 @@
 //              confidential mail from a customer)
 //  duplicate - same enquiry already has a request (e.g. sales forwarding it to itself);
 //              only empty header fields of that request are filled
-//  followup  - customer adds details; empty fields, EUT sizes and new tests are added
+//  followup  - customer adds details; empty fields, EUT sizes and new tests are added.
+//              The AI compares the reply with the tests listed (replyReader.js)
 //  linked    - other mail in the same conversation (staff replies, PO, ...); kept as history
 //  ignored   - nothing to do (not an RFQ, staff mail without a request, ...)
 //
@@ -19,9 +20,14 @@ const { db } = require("../../db");
 const workflow = require("../enquiry/workflow");
 const { assignWith } = require("../enquiry/rfqNumber");
 const { notify } = require("../enquiry/notify");
+const { aiMayReadRequest } = require("./confidentialityPolicy");
+const { isOffline } = require("./localAi");
+const { compareReply, compareByName } = require("./replyReader");
 
 const MATCH_WINDOW_DAYS = 60;
 const GENERIC_SUBJECT_LENGTH = 12; // "rfq", "quotation", "enquiry" etc. need a customer match
+
+const EXTRA_TEST = "reply: one more"; // source of a test asked for again (testLines.js: not a repeat)
 
 const trunc = (v, n) => (v === null || v === undefined ? null : String(v).slice(0, n));
 
@@ -314,9 +320,78 @@ const createRequest = async (q, row, { confidential = false } = {}) => {
   return requestId;
 };
 
+const parseJson = (v, empty) => {
+  try {
+    return (typeof v === "string" ? JSON.parse(v) : v) || empty;
+  } catch {
+    return empty;
+  }
+};
+
+//What a customer's reply changes, asked from the AI before anything is saved.
+//Null: nothing to compare with, or the AI may not read this enquiry.
+const readReply = async (q, requestId, row) => {
+  if (row.decision !== "analysed" || !row.extracted) return null;
+  const [req] = await q("SELECT * FROM feasibility_requests WHERE id = ?", [requestId]);
+  if (!req || (!aiMayReadRequest(req) && !readAsConfidential(row))) return null;
+  const listed = await q("SELECT * FROM feasibility_request_tests WHERE request_id = ? ORDER BY id", [requestId]);
+  if (!listed.length) return null;
+  return compareReply({
+    body: row.body_preview,
+    subject: row.subject,
+    listed,
+    found: row.extracted.tests || [],
+    missing: parseJson(req.missing_fields, []),
+  });
+};
+
+// Until the feasibility check is done, details from the customer go into the test line
+const DETAILS_STAGES = ["new", "feasibility", "waiting_customer"];
+
+//Put the changes of a reply on the enquiry. Values a person checked and values already
+//there are never overwritten: those changes are only written down for staff.
+//Returns { changes, notes } - notes are the lines for the enquiry's summary.
+const applyReply = async (q, req, reply, euts) => {
+  const changes = [];
+  const notes = [];
+  const added = [];
+  const check = (c, what) => {
+    notes.push(`- CHECK: ${what}${c.words ? ` ("${trunc(c.words.trim(), 200)}")` : ""}`);
+    changes.push("to check");
+  };
+  for (const c of reply.changes) {
+    if (c.action === "add_test") {
+      // markRepeats (testLines.js) must not call it a repeat: the customer asked for another one
+      added.push(c.again ? { ...c.given, source: EXTRA_TEST } : c.given);
+      notes.push(`- Added: ${c.given.test_name}${c.again ? " (one more, the same test was already listed)" : ""}`);
+    } else if (c.action === "add_details") {
+      const [now] = await q("SELECT * FROM feasibility_request_tests WHERE id = ?", [c.test.id]);
+      if (!now) continue;
+      const given = { special_requirements: c.given.conditions, standard_reference: trunc(c.given.standard, 500) };
+      const news = Object.entries(given).filter(([col, v]) => v && !normalizeName(now[col]).includes(normalizeName(v)));
+      if (!news.length) continue;
+      const fill = Object.fromEntries(news.filter(([col]) => !now[col]));
+      const open = DETAILS_STAGES.includes(req.stage) && now.values_source !== "person";
+      if (open && Object.keys(fill).length) {
+        // Read again by the AI with the new text
+        await q("UPDATE feasibility_request_tests SET ? WHERE id = ?", [{ ...fill, values_source: null }, now.id]);
+        notes.push(`- ${now.test_name}: ${Object.values(fill).join("; ")}`);
+        changes.push("test details");
+      }
+      const left = news.filter(([col]) => !open || now[col]).map(([, v]) => v);
+      if (left.length) check(c, `${now.test_name}, the customer now writes: ${left.join("; ")}`);
+    } else {
+      check(c, c.note || c.action.replace("_", " "));
+    }
+  }
+  await insertTests(q, req.id, added, euts);
+  if (added.length) changes.push(`${added.length} new test(s)`);
+  return { changes, notes };
+};
+
 //Add information from a duplicate or follow-up email to an existing request.
 //Only empty fields are filled; nothing the team entered is overwritten.
-const mergeIntoRequest = async (q, requestId, row, { followup, noteLabel = "Follow-up" }) => {
+const mergeIntoRequest = async (q, requestId, row, { followup, noteLabel = "Follow-up", reply = null }) => {
   const x = row.extracted;
   if (row.decision !== "analysed" || !x) return [];
   const [req] = await q("SELECT * FROM feasibility_requests WHERE id = ?", [requestId]);
@@ -356,7 +431,7 @@ const mergeIntoRequest = async (q, requestId, row, { followup, noteLabel = "Foll
 
   if (followup) {
     // A slot request says nothing about the test details: keep the missing list
-    if (row.classification !== "slot_request") updates.missing_fields = JSON.stringify(x.missing_fields || []);
+    if (row.classification !== "slot_request") updates.missing_fields = JSON.stringify(reply?.missing || x.missing_fields || []);
     const date = (row.received_at ? new Date(row.received_at) : new Date()).toISOString().slice(0, 10);
     const label = row.classification === "slot_request" ? "Slot request" : noteLabel;
     const asked = row.classification === "slot_request" && x.requested_test_window ? ` (dates asked: ${x.requested_test_window})` : "";
@@ -391,12 +466,11 @@ const mergeIntoRequest = async (q, requestId, row, { followup, noteLabel = "Foll
       }
     }
 
-    // Tests: add the ones not on the request yet
-    const oldTests = await q("SELECT test_name FROM feasibility_request_tests WHERE request_id = ?", [requestId]);
-    const known = new Set(oldTests.map((t) => normalizeName(t.test_name)));
-    const newTests = (x.tests || []).filter((t) => !known.has(normalizeName(t.test_name)));
-    await insertTests(q, requestId, newTests, euts);
-    if (newTests.length) changes.push(`${newTests.length} new test(s)`);
+    // Tests: new ones, and details of those listed
+    const listed = await q("SELECT * FROM feasibility_request_tests WHERE request_id = ? ORDER BY id", [requestId]);
+    const done = await applyReply(q, req, reply || compareByName(listed, x.tests || []), euts);
+    changes.push(...done.changes);
+    if (done.notes.length) updates.technical_notes += `\n${done.notes.join("\n")}`;
   }
 
   if (Object.keys(updates).length) {
@@ -461,6 +535,9 @@ const handleEmail = async (conn, row, { dryRun = false, virtual = [] } = {}) => 
     return { plan, existing, requestId: plan.requestId || null, changes: [] };
   }
 
+  // Asked before the transaction: it takes several seconds
+  const reply = plan.action === "followup" ? await readReply(q, plan.requestId, row) : null;
+
   await conn.beginTransaction();
   try {
     let requestId = plan.requestId || null;
@@ -468,7 +545,7 @@ const handleEmail = async (conn, row, { dryRun = false, virtual = [] } = {}) => 
     if (plan.action === "create") {
       requestId = await createRequest(q, row, { confidential: !!plan.confidential });
     } else if (plan.action === "duplicate" || plan.action === "followup") {
-      changes = await mergeIntoRequest(q, requestId, row, { followup: plan.action === "followup" });
+      changes = await mergeIntoRequest(q, requestId, row, { followup: plan.action === "followup", reply });
       if (readAsConfidential(row)) await markConfidential(q, requestId, row);
     }
     await q("UPDATE inbound_emails SET request_id = ?, request_action = ? WHERE id = ?", [
@@ -494,7 +571,7 @@ const afterEmail = async (row, { plan, requestId, changes }) => {
     await workflow.logEvent(requestId, "sent_to_ai", { note: "Read by the lab's own AI (setting on the Enquiry Automation page)", data: { automatic: true } });
   }
   if (plan.action === "create") return;
-  if (changes?.some((c) => /new test/.test(c))) {
+  if (changes?.some((c) => /new test|test details/.test(c))) {
     await workflow.refreshDepartments(requestId);
     require("../enquiry/readQueue").readSoon(requestId);
   }
@@ -506,11 +583,13 @@ const afterEmail = async (row, { plan, requestId, changes }) => {
     note: row.subject || null,
     data: { inbound_email_id: row.id, changes: changes || [] },
   });
+  const toCheck = (changes || []).filter((c) => c === "to check").length;
+  const told = [...(changes || []).filter((c) => /new test/.test(c)), ...(toCheck ? [`${toCheck} change(s) to check in the summary`] : [])];
   await notify({
     ...(req.owner_id ? { userIds: [req.owner_id] } : { departments: workflow.stageTeam(req) }),
     sender: "Lab Bee",
     requestId,
-    message: `${workflow.reference(req)}${req.company_name ? ` (${req.company_name})` : ""}: the customer wrote again - "${(row.subject || "").slice(0, 120)}"`,
+    message: `${workflow.reference(req)}${req.company_name ? ` (${req.company_name})` : ""}: the customer wrote again - "${(row.subject || "").slice(0, 120)}"${told.length ? ` (${told.join(", ")})` : ""}`,
   });
 };
 
@@ -527,7 +606,14 @@ const processPendingEmails = async (pool, { dryRun = false, onEmail = () => {} }
     const virtual = [];
     const counts = {};
     for (const row of rows) {
-      const r = await handleEmail(conn, row, { dryRun, virtual });
+      let r;
+      try {
+        r = await handleEmail(conn, row, { dryRun, virtual });
+      } catch (err) {
+        if (!isOffline(err)) throw err;
+        counts.waiting = (counts.waiting || 0) + 1; // the AI went off: compared at the next run
+        continue;
+      }
       counts[r.plan.action] = (counts[r.plan.action] || 0) + 1;
       if (!dryRun) await afterEmail(row, r).catch((e) => console.error("[email-intake] workflow:", e.message));
       onEmail(row, r);
