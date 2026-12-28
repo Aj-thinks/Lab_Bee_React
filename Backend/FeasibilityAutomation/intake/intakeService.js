@@ -9,6 +9,7 @@ const { analyzeEmail } = require("./emailIntakeAgent");
 const { inputTokens } = require("./modelPrices");
 const { isOffline } = require("./localAi");
 const { storeEmailFiles } = require("../enquiry/attachments");
+const { keepCopy, readCopy, keepMissing, locate } = require("./mailCopy");
 
 const query = (sql, params) => db.promise().query(sql, params).then(([rows]) => rows);
 
@@ -26,15 +27,29 @@ const toForwardedBundle = (p) => ({
   forwarded: p.forwarded.map(toForwardedBundle),
 });
 
-//Fetch a Graph message with its attachments and forwarded mails as a bundle.
-//mailbox: the mailbox it was read from (default RFQ_MAILBOX).
-const fetchBundle = async (graphMessageId, mailbox) => {
+const readMailbox = async (graphMessageId, mailbox) => {
   const msg = await graph.getMessage(graphMessageId, mailbox);
   const attachments = await graph.getAttachments(graphMessageId, mailbox);
   const forwarded = [];
-  for (const a of attachments.filter((x) => x.kind === "email")) {
-    forwarded.push(toForwardedBundle(await parseEmail(a.content)));
+  for (const a of attachments.filter((x) => x.kind === "email")) forwarded.push(await parseEmail(a.content));
+  return { msg, attachments, forwarded };
+};
+
+//Fetch a mail with its attachments and forwarded mails as a bundle: from the mailbox,
+//or Lab Bee's own copy when it was deleted there (fromCopy).
+//mailbox: the mailbox it was read from (default RFQ_MAILBOX).
+const fetchBundle = async (graphMessageId, mailbox) => {
+  let mail;
+  let fromCopy = false;
+  try {
+    mail = await locate(graphMessageId, (id) => readMailbox(id, mailbox), mailbox);
+  } catch (err) {
+    mail = err.gone ? await readCopy(err.stored) : null;
+    if (!mail) throw err;
+    fromCopy = true;
   }
+  const { msg, attachments } = mail;
+  const forwarded = mail.forwarded.map(toForwardedBundle);
   const addr = (r) => ({ name: r.emailAddress?.name, address: r.emailAddress?.address });
 
   return {
@@ -54,6 +69,7 @@ const fetchBundle = async (graphMessageId, mailbox) => {
       forwarded,
     },
     attachmentNames: attachments.map((a) => a.name),
+    fromCopy,
   };
 };
 
@@ -118,6 +134,8 @@ const processMessage = async (graphMessageId, { dryRun = false } = {}) => {
   } catch (err) {
     console.error(`[email-intake] could not store attachments of email ${id}:`, err.message);
   }
+  // And the whole mail, in case someone deletes it in Outlook
+  await keepCopy({ ...row, id }, msg).catch((err) => console.error(`[email-intake] no copy of email ${id} yet:`, err.message));
   return { status: "saved", id, retried: !!existing.length, subject: msg.subject, ...out };
 };
 
@@ -145,22 +163,15 @@ const runIntakeOnce = async ({ since, top = null, dryRun = false, onMail = () =>
       return await processMessage(graphId, { dryRun });
     } catch (err) {
       // e.g. mail deleted or moved before we read it, Graph or DB outage
-      return { status: "failed", decision: "-", subject, error: err.message, notFound: err.status === 404 };
+      return { status: "failed", decision: "-", subject, error: err.message, notFound: !!err.gone };
     }
   };
 
-  // Retry a stored mail. Moved to another folder: read it there. Deleted: stop trying,
-  // otherwise it would take a place in every run.
+  // Retry a stored mail (fetchBundle finds a moved one, and reads our copy of a deleted
+  // one). Deleted and no copy: stop trying, or it would take a place in every run.
   const retry = async (f) => {
     const r = await run(f.graph_message_id, f.subject);
     if (!r.notFound) return r;
-    let id;
-    try {
-      id = await graph.findByInternetId(f.internet_message_id);
-    } catch {
-      return r; // the mailbox can't be searched now: next time
-    }
-    if (id) return run(id, f.subject);
     await query("UPDATE inbound_emails SET attempts = ?, error = ? WHERE id = ?", [
       MAX_ATTEMPTS,
       "The email is no longer in the mailbox (deleted before it was read)",
@@ -173,7 +184,7 @@ const runIntakeOnce = async ({ since, top = null, dryRun = false, onMail = () =>
 
   if (!dryRun) {
     const failed = await query(
-      `SELECT id, graph_message_id, internet_message_id, subject FROM inbound_emails
+      `SELECT id, graph_message_id, subject FROM inbound_emails
        WHERE decision = 'error' AND attempts < ? AND updated_at < NOW() - INTERVAL 10 MINUTE
        ORDER BY id LIMIT 10`,
       [MAX_ATTEMPTS],
@@ -183,6 +194,7 @@ const runIntakeOnce = async ({ since, top = null, dryRun = false, onMail = () =>
       record({ ...r, retried: true });
       if (r.offline) break; // the others would fail the same way
     }
+    await keepMissing().catch((err) => console.error("[email-intake] mail copies:", err.message));
   }
   return summary;
 };

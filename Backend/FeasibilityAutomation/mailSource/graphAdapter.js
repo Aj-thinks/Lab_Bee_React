@@ -181,6 +181,9 @@ const getMessage = async (messageId, mailbox) => {
   return msg;
 };
 
+//The whole message as MIME (.eml bytes)
+const getMime = (messageId, mailbox) => graphGetRaw(`/messages/${messageId}/$value`, mailbox);
+
 //List attachments with their content.
 // kind = "file"  -> PDF, Excel, Word, images, inline screenshots (content = file bytes)
 // kind = "email" -> mail forwarded as an attachment (content = raw MIME / .eml bytes,
@@ -304,6 +307,7 @@ module.exports = {
   getTokenRoles,
   listMessages,
   getMessage,
+  getMime,
   getAttachments,
   getReplyInfo,
   threadMessages,

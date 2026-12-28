@@ -343,6 +343,8 @@ const EMAIL_INTAKE_COLUMNS = {
     ai_released_at: "DATETIME DEFAULT NULL",
     // How many times analysis was tried (failed mails are retried up to 3 times)
     attempts: "INT NOT NULL DEFAULT 1",
+    // Own copy of the mail on disk: 1 kept, 0 none, NULL not done yet (intake/mailCopy.js)
+    mail_copy: "TINYINT DEFAULT NULL",
   },
   intake_runs: {
     mailbox: "VARCHAR(255) DEFAULT NULL", // RFQ_MAILBOX at the time of the run

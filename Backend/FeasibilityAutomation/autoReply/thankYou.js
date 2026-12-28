@@ -18,6 +18,7 @@ const path = require("path");
 const MailComposer = require("nodemailer/lib/mail-composer");
 const { db } = require("../../db");
 const graph = require("../mailSource/graphAdapter");
+const { locate } = require("../intake/mailCopy");
 const settings = require("../automation/settings");
 const { isInternal, isForward, FREE_MAIL_DOMAINS } = require("../intake/emailIntakeAgent");
 const { isRestrictedSender } = require("../intake/confidentialityPolicy");
@@ -164,6 +165,9 @@ const sentToday = async () => {
   return r.n;
 };
 
+//The mail to answer, also when it was moved to another folder
+const replyInfo = (email) => locate(email.graph_message_id, graph.getReplyInfo, email.mailbox || undefined);
+
 //Decide about one new-enquiry mail. Returns { ok, reason, info, brochures }.
 const decide = async (row, s) => {
   const skip = (reason) => ({ ok: false, reason });
@@ -181,7 +185,13 @@ const decide = async (row, s) => {
   if (tests.length && !tests.includes(from)) return skip("not in the test address list");
   if (Date.now() - new Date(row.received_at).getTime() > s.max_age_hours * 3600 * 1000) return skip(`older than ${s.max_age_hours} hours`);
 
-  const info = await graph.getReplyInfo(row.graph_message_id);
+  let info;
+  try {
+    info = await replyInfo(row);
+  } catch (err) {
+    if (err.gone) return skip("the email was deleted from the mailbox");
+    throw err;
+  }
   const autoMail = isAutomaticMail(info.headers);
   if (autoMail) return skip(autoMail);
   const inTo = (info.toRecipients || []).some((r) => lower(r.emailAddress?.address) === mailbox());
@@ -213,7 +223,14 @@ const sendOne = async (reply, { userId = null, info = null } = {}) => {
   settings.checkPlaceholders(s); // a text saved before this check existed
   const [email] = await query("SELECT * FROM inbound_emails WHERE id = ?", [reply.inbound_email_id]);
   if (!email) throw fail(404, "The email is no longer stored");
-  info = info || (await graph.getReplyInfo(email.graph_message_id));
+  try {
+    info = info || (await replyInfo(email));
+  } catch (err) {
+    if (!err.gone) throw err;
+    // A reply in the customer's thread needs their mail
+    await query("UPDATE auto_replies SET status = 'skipped', reason = 'the email was deleted from the mailbox', done_at = NOW() WHERE id = ?", [reply.id]);
+    throw fail(409, "The customer's email was deleted from the mailbox, so the thank-you can't be sent as a reply. Write to the customer from Outlook.");
+  }
   const withBrochures = !!reply.with_brochures;
   const body = renderText(s, { name: email.from_name, subject: email.subject, withBrochures });
   const quote = quoteOriginal(info);
@@ -232,7 +249,7 @@ const sendOne = async (reply, { userId = null, info = null } = {}) => {
       headers: userId ? {} : { "Auto-Submitted": "auto-replied", "X-Auto-Response-Suppress": "All" },
       attachments: withBrochures ? await brochureAttachments() : [],
     });
-    await graph.replyWithMime(email.graph_message_id, mime);
+    await graph.replyWithMime(info.id || email.graph_message_id, mime); // info.id: also after a move
   } catch (err) {
     await query("UPDATE auto_replies SET status = 'failed', error = ? WHERE id = ?", [err.message, reply.id]);
     throw err;
