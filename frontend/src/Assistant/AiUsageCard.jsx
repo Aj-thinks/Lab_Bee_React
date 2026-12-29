@@ -58,9 +58,6 @@ export default function AiUsageCard() {
           <Button size="small" onClick={() => navigate("/quotation_settings?tab=ai")}>
             Credits
           </Button>
-          <Button size="small" onClick={() => navigate("/ai_compare")}>
-            Claude vs local
-          </Button>
         </Box>
       </Box>
 

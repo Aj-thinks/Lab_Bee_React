@@ -58,7 +58,6 @@ import PublicReportPage from "./JC/ReportWorkflow/PublicReportPage";
 import ReportsBoard from "./JC/ReportWorkflow/ReportsBoard";
 import ChamberBreakdowns from "./JC/Breakdowns/ChamberBreakdowns";
 import AskLabBee from "./Assistant/AskLabBee";
-import AiCompare from "./Assistant/AiCompare";
 import EnquiryAutomation from "./test_feasibility_automation/EnquiryAutomation";
 import LeadsPage from "./Leads/LeadsPage";
 import QuotationSettings from "./Quote/QuotationSettings";
@@ -342,14 +341,6 @@ function App() {
             element={
               <ProtectedRoute>
                 <EnquiryAutomation />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="ai_compare"
-            element={
-              <ProtectedRoute>
-                <AiCompare />
               </ProtectedRoute>
             }
           />

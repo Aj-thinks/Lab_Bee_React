@@ -226,7 +226,7 @@ curl -s http://127.0.0.1:8081/health; echo   # {"status":"ok"}
 
 ## 9. Pending: raise the context to 16k for email reading
 
-The Claude vs local comparison sends whole emails. An average email is about 7,000 tokens, and the comparison page refuses to run at 4,096. Change the unit:
+(The comparison page was removed on 2026-12-29.) Reading emails sends whole emails, about 7,000 tokens on average, which doesn't fit in 4,096. Change the unit:
 
 ```bash
 sed -i 's/ -c 4096 / -c 16384 --cache-type-k q8_0 --cache-type-v q8_0 /' /etc/systemd/system/llm-chat.service
@@ -285,10 +285,9 @@ Lab Bee reads the model name from the server, so no code change is needed. To sw
 
 | Feature | Backend | Notes |
 |---|---|---|
-| Ask Lab Bee (beta) chat, `/ask_lab_bee` | `Backend/assistant/AssistantAPI.js` | Streams the answer. Admin only for now. Max 6,000 characters per question, 1,000-token answers, one answer per user, 3 waiting. |
-| Claude vs Local AI (temp), `/ai_compare` | `Backend/FeasibilityAutomation/intake/localIntakeAgent.js` via `AiAdminAPI.js` | Same prompt and JSON schema as the Claude intake. Text only. One run at a time, about 3–4 minutes per email. |
+| Ask Lab Bee (beta) chat, `/ask_lab_bee` | `Backend/assistant/AssistantAPI.js` | Streams the answer. For people with the menu tick. Limits follow the model's context size. Chats are saved for 12 months and Administration can read them. |
 
-Both read `LOCAL_LLM_URL` (default `http://127.0.0.1:8081`). In production nothing needs to be set, because the backend and model are on the same server.
+It reads `LOCAL_LLM_URL` (default `http://127.0.0.1:8081`). In production nothing needs to be set, because the backend and model are on the same server.
 
 ## 13. Remove everything (back to how the server was before)
 

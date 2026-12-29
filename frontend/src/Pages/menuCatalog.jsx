@@ -29,7 +29,6 @@ import AssignmentTurnedInIcon from "@mui/icons-material/AssignmentTurnedIn";
 import { Source } from "@mui/icons-material";
 import AssignmentIndIcon from "@mui/icons-material/AssignmentInd";
 import SmartToyIcon from "@mui/icons-material/SmartToy";
-import CompareArrowsIcon from "@mui/icons-material/CompareArrows";
 import ShowChartIcon from "@mui/icons-material/ShowChart";
 import TableChartIcon from "@mui/icons-material/TableChart";
 import MarkEmailReadIcon from "@mui/icons-material/MarkEmailRead";
@@ -323,13 +322,6 @@ export const MENU_ITEMS = [
     group: "admin",
     icon: <MarkEmailReadIcon />,
   },
-  {
-    key: "ai_compare",
-    label: "Claude vs Local AI (temp)",
-    path: "/ai_compare",
-    group: "admin",
-    icon: <CompareArrowsIcon />,
-  },
 ];
 
 /**
@@ -372,12 +364,11 @@ export const fullLabel = (item) => {
     : item.label;
 };
 
-// Items left out of the side menu for now (the enquiry pages, until their usability
-// pass). Only these items: Quotations, Marketing etc. in the same group still show.
-// Access rules are kept, and the pages still open by their address. Empty the list
-// to bring Enquiries back.
-const HIDDEN_MENU_ITEMS = ["rfq_inbox", "rfq_dashboard"];
-// const HIDDEN_MENU_ITEMS = [" "];
+// Items left out of the side menu for now. Only these items: the others of the same group
+// still show. Access rules are kept, and the page still opens by its address and by the
+// Dashboard button on the Enquiries page. Empty the list to show the Enquiry Dashboard.
+// (Enquiries itself is back since 2026-12-29.)
+const HIDDEN_MENU_ITEMS = ["rfq_dashboard"];
 
 // Groups with the items this user may open, the department's own group first
 export function visibleMenu(access) {

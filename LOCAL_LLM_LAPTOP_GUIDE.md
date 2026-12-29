@@ -329,15 +329,9 @@ Don't commit `.env.development`.
    - ask a question: the answer appears word by word;
    - press **Stop** in the middle, then try **New chat**.
 2. **Check the facts.** Ask five test questions you know the answers to. Small models write confidently and can still be wrong. In our trial, an even smaller Qwen3.5 (0.8B) described a damp heat test as a *blood test*. Never copy a clause, limit or duration from the chat without checking the standard.
-3. **Claude vs Local AI (temp)**, `/ai_compare` (the Claude button is hidden while `AI_PROVIDER=local`; only older emails that Claude had read are listed):
-   - pick a short email first, then click **Analyze with local model**;
-   - then do 10–20 varied emails and mark each one Good, Partly or Wrong;
-   - note the seconds each one takes.
-4. **Watch the GPU PC** with `nvidia-smi -l 5` during a run. Above about 85 °C for long periods, improve the cooling.
+3. **Watch the GPU PC** with `nvidia-smi -l 5` during a run. Above about 85 °C for long periods, improve the cooling.
 
-**What the local model gets on the comparison page:** text only, so scanned PDFs and images are not read. Long emails are cut to fit, and the result says so. Emails caught by the confidentiality check are not sent to it, the same rule as for Claude.
-
-**Part 2 is done when** the chat and at least one email comparison both work.
+**Part 2 is done when** the chat works. (The Claude vs Local AI page was removed on 2026-12-29.)
 
 ---
 

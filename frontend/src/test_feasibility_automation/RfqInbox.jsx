@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useState } from "react";
 import axios from "axios";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import moment from "moment";
@@ -25,6 +25,7 @@ import InsightsIcon from "@mui/icons-material/Insights";
 import FileDownloadIcon from "@mui/icons-material/FileDownload";
 import { toast } from "react-toastify";
 import { serverBaseAddress } from "../Pages/APIPage";
+import { UserContext } from "../Pages/UserContext";
 import SearchBar from "../common/SearchBar";
 import PeriodFilter, { ALL_TIME } from "../common/PeriodFilter";
 import RfqRequestDetails from "./RfqRequestDetails";
@@ -38,6 +39,7 @@ const REFRESH_MS = 60 * 1000;
 //Enquiries: every enquiry from the RFQ mailbox and the customer portal, by
 //workflow stage. "My work" shows what waits for the logged-in user.
 export default function RfqInbox() {
+  const { access } = useContext(UserContext);
   const [rows, setRows] = useState([]);
   const [status, setStatus] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -330,9 +332,11 @@ export default function RfqInbox() {
           </Typography>
         </Box>
         <Box display="flex" alignItems="center" gap={1} flexWrap="wrap">
-          <Button size="small" variant="outlined" startIcon={<InsightsIcon />} onClick={() => navigate("/rfq_dashboard")}>
-            Dashboard
-          </Button>
+          {access?.menus?.includes("rfq_dashboard") && (
+            <Button size="small" variant="outlined" startIcon={<InsightsIcon />} onClick={() => navigate("/rfq_dashboard")}>
+              Dashboard
+            </Button>
+          )}
           <Tooltip title="Every enquiry received in the selected period (all tabs) with its tests, timeline and future scope items, in Excel">
             <span>
               <Button size="small" variant="outlined" color="success" startIcon={exporting ? <CircularProgress size={16} /> : <FileDownloadIcon />} disabled={exporting} onClick={exportExcel}>

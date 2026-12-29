@@ -2,7 +2,7 @@
 
 Status as of 9 November 2026, after the TS1 release to labbee.beanalytic.com (PR #49, commit `fa97986`).
 
-The Enquiries & Quotes menu is hidden until the usability pass below is done. No passwords or keys belong in this file.
+Enquiries is back in the menu since 2026-12-29. No passwords or keys belong in this file.
 
 ## 1. Start here
 
@@ -64,8 +64,8 @@ The review read login, files, uploads, public links, saving and permissions clos
 | Priority | Item | Detail |
 |---|---|---|
 | **Before relaunch** | `.env` files are tracked in Git | `Backend/.env.production`, `Backend/.env.development`, `Backend/.env copy`, `frontend/.env.*`. Stop tracking them, keep the repository private, and replace any key or password that may have been seen. Once untracked, server edits can no longer block `git pull`. |
-| **Before relaunch** | Live notifications don't check who connects | Someone can claim a user's name on the socket connection and receive that user's alerts, which include enquiry details. |
-| **Before relaunch** | Repeated login guesses | No limit could be confirmed on `/api/login`. Add one, and on the password reset codes if needed. |
+| Done 2026-12-29 | Live notifications | A connection needs a login, and the name comes from it. |
+| Done 2026-12-29 | Repeated login guesses | 8 wrong tries per account and address in 15 minutes, 60 per address. Password reset codes have no such limit yet. |
 | High | Backend dependencies | `npm audit --omit=dev` lists 48 issues (2 critical, 26 high). Direct: `axios`, `body-parser`, `mysql2`, `nodemailer`, `openai`, `react-router-dom`. Several need major upgrades, so test after each. |
 | Medium | Read access | Any logged-in user can read job card and slot booking data through the API, whatever their menu access. |
 | Medium | Error details | Some older routes return database error text to the browser. |
@@ -75,7 +75,6 @@ The review read login, files, uploads, public links, saving and permissions clos
 
 | Item | Detail |
 |---|---|
-| Report link rate limit | Behind nginx every visitor counts as one address. Set `app.set("trust proxy", "loopback")` in `Backend/index.js`. |
 | `nginx/nginx.conf` in the repo | Add `client_max_body_size 100m;` and `proxy_read_timeout 180s;`, or the next copy of this file onto the server removes them. |
 | Customer portal address | `REACT_APP_API_URL` is missing from `frontend/.env.production`, so the form would call `localhost:4001`. See section 6 for `FRONTEND_URL` too. |
 | Not-feasible draft quote | Only the screen stops it. `POST /api/enquiries/:id/draft-quote` should refuse as well. |
@@ -171,9 +170,9 @@ Then open Test Durations and check the rules against how the team works out cham
 
 ## 8. Bringing Enquiries back
 
-Only the **Enquiries** and **Enquiry Dashboard** menu items are hidden. Quotations, Quotation Essentials, Marketing Content and Future Scope show as usual for anyone given access in Users & Access.
+**Enquiries** is back in the menu since 2026-12-29 (not deployed yet). Only **Enquiry Dashboard** is hidden. Quotations, Quotation Essentials, Marketing Content and Future Scope show as usual for anyone given access in Users & Access.
 
-1. In `frontend/src/Pages/menuCatalog.jsx`, empty `HIDDEN_MENU_ITEMS` (it currently holds `"rfq_inbox"` and `"rfq_dashboard"`).
+1. In `frontend/src/Pages/menuCatalog.jsx`, to show the Enquiry Dashboard too, empty `HIDDEN_MENU_ITEMS` (it holds only `"rfq_dashboard"`).
 2. Rebuild and publish the frontend.
 
 Don't hide a whole menu group again. On 2026-11-09 that hid Quotations and Marketing from the Accounts and Marketing teams.

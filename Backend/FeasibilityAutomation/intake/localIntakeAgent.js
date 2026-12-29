@@ -1,6 +1,6 @@
 // Reads an email with the lab's own AI model (localAi.js), with the same output
 // schema as the Claude email intake (emailIntakeAgent.js). Used for the email
-// intake when AI_PROVIDER is "local", and by the Claude vs local comparison.
+// intake when AI_PROVIDER is "local".
 //
 // Differences from Claude: text only (scanned PDFs and images are not read) and
 // a smaller context, so very long emails are cut to fit (the notes say so). A

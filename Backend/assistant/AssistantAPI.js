@@ -1,54 +1,57 @@
-// Ask Lab Bee (beta): a simple chat with the open-weight model that runs on our
-// own server (llama.cpp's llama-server, see LOCAL_LLM_STEP1_SERVER.md).
+// Ask Lab Bee (beta): a chat with the lab's own open-weight model (llama-server on the AI PC,
+// LOCAL_LLM_URL; see LOCAL_LLM_LAPTOP_GUIDE.md).
 //
-// Browser → this API → LOCAL_LLM_URL (127.0.0.1:8081 by default) → back. Nothing
-// is sent outside the server, and nothing is saved: the chat lives in the open
-// page only, and the questions / answers are not written to MySQL or the logs.
+// Browser → this API → LOCAL_LLM_URL → back. Nothing is sent outside the lab. The chats are
+// saved in MySQL (chatStore.js): each person sees their own, Administration sees everyone's,
+// and the page says so.
 //
-// Who: anyone given the "Ask Lab Bee (beta)" menu (key "assistant") in Users &
-// Access. Administration always has it; nobody else does until it is given.
+// Who: anyone given the "Ask Lab Bee (beta)" menu (key "assistant") in Users & Access.
+// Administration always has it; nobody else does until it is given.
 //
 // The model does not see any Lab Bee data yet (no emails, documents or records).
 
 const OpenAI = require("openai");
 const { accessOf } = require("../access/accessControl");
+const { serverInfo } = require("../FeasibilityAutomation/intake/localAi");
+const store = require("./chatStore");
 
 const LLM_URL = String(process.env.LOCAL_LLM_URL || "http://127.0.0.1:8081").replace(/\/+$/, "");
 const MENU_KEY = "assistant";
 
-// The model reads at most 4,096 tokens (question + history + answer), so the
-// history sent is cut to about 2,500 tokens and the answer to 1,000.
-const MAX_MESSAGE_CHARS = 6000;
-const MAX_HISTORY_CHARS = 9000;
-const MAX_HISTORY_MESSAGES = 12;
-const MAX_ANSWER_TOKENS = 1000;
+// Limits, from the context size the model was started with (question + history + answer)
+const MAX_ANSWER_TOKENS = 3000;
+const MAX_MESSAGE_CHARS = 20000;
+const CHARS_PER_TOKEN = 3; // on the safe side: English is about 4
+const OTHER_TOKENS = 600; // the instructions below and the chat format
+function limitsFor(nCtx) {
+  const answerTokens = Math.min(MAX_ANSWER_TOKENS, Math.floor(nCtx / 4));
+  const chars = Math.max((nCtx - answerTokens - OTHER_TOKENS) * CHARS_PER_TOKEN, 3000);
+  return { answerTokens, historyChars: chars, messageChars: Math.min(MAX_MESSAGE_CHARS, Math.floor(chars * 0.7)) };
+}
 // The model answers one question at a time; the others wait in line
-const MAX_WAITING = 3;
+const MAX_WAITING = 4;
 
 const SYSTEM_PROMPT = [
   "You are \"Ask Lab Bee\", a helpful assistant for the staff of an environmental (TS1) and EMI/EMC (TS2) test laboratory.",
   "You run on the lab's own server. You can explain test methods and standards in general terms, help write and improve emails and text, summarise or reorganise text the user pastes, and answer general questions.",
   "You cannot see Lab Bee's records, emails, documents, quotes or job cards. If the user asks about a specific customer, enquiry, quote, job card or report, say that you can't see Lab Bee data yet and answer only from what the user wrote.",
   "If you are not sure about a fact (for example an exact clause, value or duration in a standard), say so and suggest checking the standard. Never invent numbers or clause references.",
-  "Answer clearly and briefly. Use short paragraphs or bullet lists. Answer in English unless the user writes in another language.",
+  "Answer clearly and briefly. Use short paragraphs, bullet lists or a table. Answer in English unless the user writes in another language.",
 ].join(" ");
 
+const OFFLINE = "Ask Lab Bee is offline: the lab's AI PC is switched off or can't be reached. Please try again later or tell Administration.";
 const fail = (status, message) => Object.assign(new Error(message), { status });
 
 let client = null;
-const llm = () =>
-  (client ||= new OpenAI({ baseURL: `${LLM_URL}/v1`, apiKey: "local", timeout: 5 * 60 * 1000, maxRetries: 0 }));
+const llm = () => (client ||= new OpenAI({ baseURL: `${LLM_URL}/v1`, apiKey: "local", timeout: 5 * 60 * 1000, maxRetries: 0 }));
 
-// The name of the model llama-server has loaded (asked again after a minute,
-// so a model change on the server is picked up without restarting Lab Bee)
-let model = { id: "", at: 0 };
-async function currentModel(timeout = 4000) {
-  if (model.id && Date.now() - model.at < 60 * 1000) return model.id;
-  const list = await llm().models.list({ timeout });
-  model = { id: list.data?.[0]?.id || "local", at: Date.now() };
-  return model.id;
+// Model name and context size, asked again after a minute (the model may be changed meanwhile)
+let known = { info: null, at: 0 };
+async function modelInfo(fresh = false) {
+  if (!fresh && known.info && Date.now() - known.at < 60 * 1000) return known.info;
+  known = { info: await serverInfo(), at: Date.now() };
+  return known.info;
 }
-const shortName = (id) => String(id || "").replace(/^.*[\\/]/, "").replace(/\.gguf$/i, "");
 
 async function who(req) {
   const access = await accessOf(req.session?.user_id);
@@ -56,49 +59,62 @@ async function who(req) {
   if (!access.menus.includes(MENU_KEY)) throw fail(403, "You don't have access to Ask Lab Bee");
   return access;
 }
-
-// The last messages of the chat, as the model expects them, within the limits above
-function cleanMessages(list) {
-  if (!Array.isArray(list) || !list.length) throw fail(400, "Type a question first");
-  const msgs = list
-    .filter((m) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string")
-    .map((m) => ({ role: m.role, content: m.content.trim() }))
-    .filter((m) => m.content)
-    .slice(-MAX_HISTORY_MESSAGES);
-  const last = msgs[msgs.length - 1];
-  if (!last || last.role !== "user") throw fail(400, "Type a question first");
-  if (last.content.length > MAX_MESSAGE_CHARS)
-    throw fail(400, `The message is too long for the model (${last.content.length.toLocaleString()} characters, at most ${MAX_MESSAGE_CHARS.toLocaleString()})`);
-  // Older messages are dropped (and long old answers shortened) until it fits
-  let total = msgs.reduce((s, m) => s + m.content.length, 0);
-  while (total > MAX_HISTORY_CHARS && msgs.length > 1) total -= msgs.shift().content.length;
-  while (msgs.length && msgs[0].role !== "user") msgs.shift();
-  return msgs;
+async function adminOnly(req) {
+  const access = await who(req);
+  if (!access.isAdmin) throw fail(403, "Only Administration can see the chats of others");
+  return access;
 }
 
-// Is the model up, and which one is it?
+// Is the model up, which one is it, and how long may a question be?
 async function status(req) {
   await who(req);
+  const about = { keep_months: store.KEEP_MONTHS };
   try {
-    model.at = 0; // always ask the server here
-    return { online: true, model: shortName(await currentModel()) };
+    const { model, nCtx } = await modelInfo(true);
+    return { ...about, online: true, model, max_chars: limitsFor(nCtx).messageChars };
   } catch {
-    return { online: false, model: "" };
+    return { ...about, online: false, model: "", max_chars: limitsFor(4096).messageChars };
   }
+}
+
+// The earlier messages that fit, the newest first to stay. An answer that failed says nothing,
+// and its question is left out with it.
+function historyFor(messages, room) {
+  const usable = [];
+  for (const m of messages) {
+    if (m.role === "assistant" && !m.content.trim()) {
+      if (usable[usable.length - 1]?.role === "user") usable.pop();
+    } else usable.push({ role: m.role, content: m.content });
+  }
+  const out = [];
+  let left = room;
+  for (const m of usable.reverse()) {
+    left -= m.content.length;
+    if (left < 0) break;
+    out.unshift(m);
+  }
+  while (out.length && out[0].role !== "user") out.shift();
+  return out;
 }
 
 const busyUsers = new Set();
 let waiting = 0;
 
-// The answer is sent as plain text, piece by piece, as the model writes it
+/**
+ * body: { message, chat_id?, replace_from? }. Answers with one JSON object per line:
+ *   { type: "start", chat, question_id, answer_id, ahead }   saved; ahead: others being answered
+ *   { type: "text", text }                                   a piece of the answer
+ *   { type: "end", status, seconds, error? }                 done, cut, stopped or failed
+ */
 async function chat(req, res) {
   const access = await who(req);
-  const messages = cleanMessages(req.body?.messages);
-  const userId = access.user.id;
-  if (busyUsers.has(userId)) throw fail(429, "Wait for the previous answer to finish (or press Stop)");
+  const user = access.user;
+  const text = String(req.body?.message || "").trim();
+  if (!text) throw fail(400, "Type a question first");
+  if (busyUsers.has(user.id)) throw fail(429, "Wait for the previous answer to finish (or press Stop)");
   if (waiting >= MAX_WAITING) throw fail(429, "Ask Lab Bee is busy answering others. Please try again in a minute.");
 
-  busyUsers.add(userId);
+  busyUsers.add(user.id);
   waiting += 1;
   const stop = new AbortController();
   res.on("close", () => {
@@ -106,48 +122,68 @@ async function chat(req, res) {
   });
 
   try {
-    let stream;
+    const info = await modelInfo().catch(() => null); // offline: the question is saved, the answer fails
+    const limits = limitsFor(info?.nCtx || 4096);
+    const most = info ? limits.messageChars : MAX_MESSAGE_CHARS;
+    if (text.length > most) throw fail(400, `The message is too long for the model (${text.length.toLocaleString("en-IN")} characters, at most ${most.toLocaleString("en-IN")})`);
+
+    const saved = await store.saveQuestion({ user, chatId: req.body?.chat_id, text, replaceFrom: req.body?.replace_from });
+    const started = Date.now();
+    let answer = "";
+    let result = "done";
+    let error = "";
+    const send = (event) => {
+      if (!stop.signal.aborted) res.write(`${JSON.stringify(event)}\n`);
+    };
     try {
-      stream = await llm().chat.completions.create(
+      res.status(200);
+      res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
+      res.setHeader("Cache-Control", "no-cache, no-transform");
+      res.setHeader("X-Accel-Buffering", "no"); // nginx: pass each piece on at once
+      res.flushHeaders();
+      send({ type: "start", chat: saved.chat, question_id: saved.questionId, answer_id: saved.answerId, ahead: waiting - 1 });
+
+      if (!info) throw fail(503, OFFLINE);
+      const stream = await llm().chat.completions.create(
         {
-          model: await currentModel(),
-          messages: [{ role: "system", content: SYSTEM_PROMPT }, ...messages],
+          model: info.model,
+          messages: [{ role: "system", content: SYSTEM_PROMPT }, ...historyFor(saved.history, limits.historyChars - text.length), { role: "user", content: text }],
           stream: true,
-          max_tokens: MAX_ANSWER_TOKENS,
+          max_tokens: limits.answerTokens,
           temperature: 0.6,
           top_p: 0.95,
         },
         { signal: stop.signal },
       );
-    } catch (err) {
-      if (stop.signal.aborted) return;
-      console.error("Ask Lab Bee: model not reachable:", err.message);
-      throw fail(503, "Ask Lab Bee is offline at the moment (the model on the server is not running). Please tell Administration.");
-    }
-
-    res.status(200);
-    res.setHeader("Content-Type", "text/plain; charset=utf-8");
-    res.setHeader("Cache-Control", "no-cache, no-transform");
-    res.setHeader("X-Accel-Buffering", "no"); // nginx: pass each piece on at once
-    res.flushHeaders();
-
-    let cut = false;
-    try {
       for await (const part of stream) {
-        const text = part.choices?.[0]?.delta?.content;
-        if (text) res.write(text);
-        if (part.choices?.[0]?.finish_reason === "length") cut = true;
+        const piece = part.choices?.[0]?.delta?.content;
+        if (piece) {
+          answer += piece;
+          send({ type: "text", text: piece });
+        }
+        if (part.choices?.[0]?.finish_reason === "length") result = "cut";
       }
-      if (cut) res.write("\n\n_(The answer was cut short because it reached the length limit. Ask me to continue.)_");
+      if (stop.signal.aborted) result = "stopped";
+      else if (!answer.trim()) throw new Error("empty answer");
     } catch (err) {
-      if (!stop.signal.aborted) {
-        console.error("Ask Lab Bee: answer stopped:", err.message);
-        res.write("\n\n_(The answer stopped because of a problem with the model. Please try again.)_");
+      if (stop.signal.aborted) result = "stopped";
+      else {
+        result = "failed";
+        const offline = err.status === 503 || err instanceof OpenAI.APIConnectionError;
+        if (offline) known.info = null;
+        error = offline ? OFFLINE : "The answer stopped because of a problem with the model. Please try again.";
+        console.error("Ask Lab Bee: no answer:", err.message);
       }
+    } finally {
+      const seconds = Math.round((Date.now() - started) / 100) / 10;
+      await store
+        .saveAnswer(saved.answerId, { content: answer, status: result, seconds, model: info?.model })
+        .catch((err) => console.error("Ask Lab Bee: answer not saved:", err.message));
+      send({ type: "end", status: result, seconds, ...(error ? { error } : {}) });
+      res.end();
     }
-    res.end();
   } finally {
-    busyUsers.delete(userId);
+    busyUsers.delete(user.id);
     waiting -= 1;
   }
 }
@@ -158,14 +194,30 @@ const handle = (fn, json = true) => async (req, res) => {
     if (json) res.json(out);
   } catch (err) {
     if (!err.status) console.error("Ask Lab Bee error:", err);
-    if (!res.headersSent) res.status(err.status || 500).json({ error: err.status ? err.message : "Something went wrong with Ask Lab Bee" });
+    const message = err.status ? err.message : "Something went wrong with Ask Lab Bee";
+    if (!res.headersSent) res.status(err.status || 500).json({ error: message, message });
     else if (!res.writableEnded) res.end();
   }
 };
+const mine = (fn) => handle(async (req) => fn((await who(req)).user.id, req));
 
 function assistantAPIs(app) {
+  store.start().catch((err) => console.error("Ask Lab Bee: tables not ready:", err.message));
+
   app.get("/api/assistant/status", handle(status));
   app.post("/api/assistant/chat", handle(chat, false));
+
+  // The person's own chats
+  app.get("/api/assistant/chats", mine((userId, req) => store.myChats(userId, req.query.q)));
+  app.get("/api/assistant/chats/:id", mine((userId, req) => store.openChat(userId, req.params.id)));
+  app.put("/api/assistant/chats/:id", mine((userId, req) => store.renameChat(userId, req.params.id, req.body?.title)));
+  app.delete("/api/assistant/chats/:id", mine((userId, req) => store.deleteChat(userId, req.params.id)));
+  app.post("/api/assistant/messages/:id/feedback", mine((userId, req) => store.rateAnswer(userId, req.params.id, req.body?.value)));
+
+  // Everyone's chats, read only: Administration
+  app.get("/api/assistant/admin/chats", handle(async (req) => (await adminOnly(req), store.adminList(req.query))));
+  app.get("/api/assistant/admin/chats/:id", handle(async (req) => (await adminOnly(req), store.adminChat(req.params.id))));
+  app.get("/api/assistant/admin/export", handle(async (req, res) => store.adminExport(res, req.query, await adminOnly(req)), false));
 }
 
-module.exports = { assistantAPIs, cleanMessages, MENU_KEY };
+module.exports = { assistantAPIs, historyFor, limitsFor, MENU_KEY };

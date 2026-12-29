@@ -38,7 +38,7 @@ const STATUS_COLORS = { new: "warning", reviewing: "info", planned: "primary", a
 //and records what is planned; everyone else can see them.
 export default function FutureScope() {
   const navigate = useNavigate();
-  const { loggedInUserDepartment: department } = useContext(UserContext);
+  const { loggedInUserDepartment: department, access } = useContext(UserContext);
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [team, setTeam] = useState("all");
@@ -179,9 +179,11 @@ export default function FutureScope() {
           </Typography>
         </Box>
         <Box display="flex" gap={1} flexWrap="wrap">
-          <Button size="small" variant="outlined" startIcon={<InsightsIcon />} onClick={() => navigate("/rfq_dashboard")}>
-            Dashboard
-          </Button>
+          {access?.menus?.includes("rfq_dashboard") && (
+            <Button size="small" variant="outlined" startIcon={<InsightsIcon />} onClick={() => navigate("/rfq_dashboard")}>
+              Dashboard
+            </Button>
+          )}
           <Button size="small" variant="outlined" color="success" startIcon={<FileDownloadIcon />} disabled={!rows.length} onClick={() => downloadSheet(rows.map(futureScopeRow), "Future scope", "Future_scope")}>
             Export Excel
           </Button>
