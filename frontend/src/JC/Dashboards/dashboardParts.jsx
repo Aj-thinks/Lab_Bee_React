@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
 import { useNavigate } from "react-router-dom";
 import {
@@ -94,17 +94,21 @@ export function useDashboard(path, { defaultFilter = thisMonth(), exportWith } =
   const { access } = useContext(UserContext);
   const allowed = !!access?.isAdmin;
 
+  // a slow answer for an earlier period must not replace the one asked for last
+  const asked = useRef(0);
   const load = useCallback(() => {
     if (!allowed) return;
+    const no = ++asked.current;
     setLoading(true);
     axios
       .get(`${serverBaseAddress}${path}`, { params })
       .then((r) => {
+        if (no !== asked.current) return;
         setData(r.data);
         setError("");
       })
-      .catch((e) => setError(e.response?.data?.error || "Could not load the dashboard"))
-      .finally(() => setLoading(false));
+      .catch((e) => no === asked.current && setError(e.response?.data?.error || "Could not load the dashboard"))
+      .finally(() => no === asked.current && setLoading(false));
   }, [path, params, allowed]);
   useEffect(load, [load]);
 
@@ -155,8 +159,11 @@ function useYears() {
   return years;
 }
 
-/** Period preset, year, month, date range and search for a dashboard */
-function DashboardFilters({ board, searchPlaceholder }) {
+/**
+ * Period preset, year, month, date range and search for a dashboard.
+ * only: "search" or "period" shows that part alone (a page whose period is for one section)
+ */
+export function DashboardFilters({ board, searchPlaceholder, only }) {
   const years = useYears();
   const { filter, setFilter } = board;
   // The date range button keeps its own text: show it again empty once another period is chosen
@@ -165,6 +172,16 @@ function DashboardFilters({ board, searchPlaceholder }) {
     if (filter.kind === "range" && next.kind !== "range") setRangeKey((k) => k + 1);
     setFilter(next);
   };
+
+  const searchBar = (
+    <SearchBar
+      placeholder={searchPlaceholder}
+      searchInputText={board.search}
+      onChangeOfSearchInput={(e) => board.setSearch(e.target.value)}
+      onClearSearchInput={() => board.setSearch("")}
+    />
+  );
+  if (only === "search") return <Box sx={{ maxWidth: 480, mb: 2 }}>{searchBar}</Box>;
 
   return (
     <Grid container spacing={1} alignItems="center" mb={2}>
@@ -230,19 +247,17 @@ function DashboardFilters({ board, searchPlaceholder }) {
           onClickDateRangeSelectClearButton={() => setFilter(board.defaultFilter || DEFAULT_FILTER)}
         />
       </Grid>
-      <Grid item xs={12} md={4}>
-        <SearchBar
-          placeholder={searchPlaceholder}
-          searchInputText={board.search}
-          onChangeOfSearchInput={(e) => board.setSearch(e.target.value)}
-          onClearSearchInput={() => board.setSearch("")}
-        />
-      </Grid>
+      {only !== "period" && (
+        <Grid item xs={12} md={4}>
+          {searchBar}
+        </Grid>
+      )}
     </Grid>
   );
 }
 
-export function Shell({ title, note, backTo, backLabel, extraActions, searchPlaceholder = "Search JC number, customer, test…", board, children }) {
+/** periodInside: only the search is shown on top, and the page puts <DashboardFilters only="period"> where the period applies */
+export function Shell({ title, note, backTo, backLabel, extraActions, searchPlaceholder = "Search JC number, customer, test…", periodInside = false, board, children }) {
   const navigate = useNavigate();
   if (board.accessLoaded && !board.allowed) {
     return (
@@ -287,8 +302,9 @@ export function Shell({ title, note, backTo, backLabel, extraActions, searchPlac
           <IconButton onClick={board.load}>{board.loading ? <CircularProgress size={22} /> : <RefreshIcon />}</IconButton>
         </MuiTooltip>
       </Stack>
-      <DashboardFilters board={board} searchPlaceholder={searchPlaceholder} />
-      {(board.query || board.filter.kind !== "days") && (
+      {/* periodInside: the page shows the period filter itself, at the part it is for */}
+      <DashboardFilters board={board} searchPlaceholder={searchPlaceholder} only={periodInside ? "search" : undefined} />
+      {!periodInside && (board.query || board.filter.kind !== "days") && (
         <Typography variant="body2" color="text.secondary" mb={1}>
           Showing <b>{board.periodLabel}</b>
           {board.query ? (
@@ -461,7 +477,7 @@ const short = (s, n = 24) => (String(s).length > n ? `${String(s).slice(0, n - 1
 export function HBars({ data, dataKey = "value", name = "Count" }) {
   if (!data?.some((d) => d[dataKey])) return <Nothing />;
   return (
-    <Box sx={{ maxHeight: 340, overflowY: "auto" }}>
+    <Box sx={{ maxHeight: 340, overflowY: "auto", "& svg": { display: "block" } }}>
       <ResponsiveContainer width="100%" height={Math.max(110, data.length * 32 + 12)}>
         <BarChart data={data} layout="vertical" margin={{ top: 0, right: 44, bottom: 0, left: 0 }}>
           <XAxis type="number" hide allowDecimals={false} />

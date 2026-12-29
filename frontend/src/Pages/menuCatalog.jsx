@@ -8,6 +8,7 @@ import ArticleIcon from "@mui/icons-material/Article";
 import NoteAddIcon from "@mui/icons-material/NoteAdd";
 import KitchenIcon from "@mui/icons-material/Kitchen";
 import BuildCircleIcon from "@mui/icons-material/BuildCircle";
+import SpeedIcon from "@mui/icons-material/Speed";
 import ManageAccountsIcon from "@mui/icons-material/ManageAccounts";
 import CurrencyRupeeIcon from "@mui/icons-material/CurrencyRupee";
 import DashboardIcon from "@mui/icons-material/Dashboard";
@@ -186,6 +187,14 @@ export const MENU_ITEMS = [
     icon: <BuildCircleIcon />,
   },
   {
+    // run hours, utilisation and downtime of the TS1 chambers: Administration only, unless ticked
+    key: "ts1_utilization",
+    label: "Chamber Run Hours",
+    path: "/chamber_run_hours",
+    group: "ts1",
+    icon: <SpeedIcon />,
+  },
+  {
     key: "ts1_hours",
     label: "Hours Calculation",
     path: "/ts1_utitlity",
@@ -238,6 +247,13 @@ export const MENU_ITEMS = [
     path: "/emi_calibration",
     group: "ts2",
     icon: <KitchenIcon />,
+  },
+  {
+    key: "ts2_utilization",
+    label: "Machine Utilization",
+    path: "/emi_utilization",
+    group: "ts2",
+    icon: <SpeedIcon />,
   },
 
   {
@@ -330,7 +346,7 @@ export const ACCESS_ITEMS = [
   {
     key: "jc_export",
     label: "TS1 / TS2 job cards: export to Excel",
-    hint: "The Export button on the TS1 and TS2 job card dashboards (needs that lab's Job Cards menu too). The file can hold customer contact details of many job cards",
+    hint: "Administration only, unless it is ticked here. The Export button on the TS1 and TS2 job card dashboards (needs that lab's Job Cards menu too). The file can hold customer contact details of many job cards",
     icon: <TableChartIcon />,
   },
 ];

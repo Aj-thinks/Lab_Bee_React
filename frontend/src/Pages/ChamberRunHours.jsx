@@ -24,6 +24,7 @@ import {
   Clear,
   FileDownload,
   BuildCircle,
+  EventAvailable,
 } from "@mui/icons-material";
 import { DataGrid } from "@mui/x-data-grid";
 import {
@@ -87,7 +88,9 @@ const UtilizationChip = ({ utilizationPercent, level }) => {
   );
 };
 
-const ChamberRunHours = () => {
+/** Run hours and utilisation per chamber: TS1 (/chamber_run_hours) and TS2 (/emi_utilization) */
+const ChamberRunHours = ({ lab = "TS1" }) => {
+  const ts2 = lab === "TS2";
   // State management
   const [data, setData] = useState(null);
   const [filteredChambers, setFilteredChambers] = useState([]);
@@ -128,7 +131,7 @@ const ChamberRunHours = () => {
       }
 
       const response = await axios.get(
-        `${serverBaseAddress}/api/chamber-lifetime-totals?${params.toString()}`,
+        `${serverBaseAddress}/api/${ts2 ? "emi/machine-usage" : "chamber-lifetime-totals"}?${params.toString()}`,
       );
 
       if (response.status === 200) {
@@ -144,7 +147,7 @@ const ChamberRunHours = () => {
     } finally {
       setLoading(false);
     }
-  }, [selectedChamber, dateRange.startDate, dateRange.endDate]);
+  }, [ts2, selectedChamber, dateRange.startDate, dateRange.endDate]);
 
   // Initialize component
   useEffect(() => {
@@ -188,7 +191,7 @@ const ChamberRunHours = () => {
           {!params.row.listed && (
             <Typography variant="caption" color="text.secondary" component="span">
               {" "}
-              (not in Chamber Specs)
+              {ts2 ? "(not in the slot booking list)" : "(not in Chamber Specs)"}
             </Typography>
           )}
         </Typography>
@@ -269,6 +272,34 @@ const ChamberRunHours = () => {
         />
       ),
     },
+    ...(ts2
+      ? [
+          {
+            field: "bookedHours",
+            headerName: "Booked Hours",
+            description: "Hours booked in the TS2 slot booking, up to now (number of bookings)",
+            width: 150,
+            align: "center",
+            headerAlign: "center",
+            headerClassName: "custom-header-color",
+            renderCell: (params) => (
+              <Typography variant="body2" color={params.value ? "text.primary" : "text.secondary"}>
+                {params.value ? `${params.value}h (${params.row.bookings})` : "–"}
+              </Typography>
+            ),
+          },
+          {
+            field: "bookedPercent",
+            headerName: "Booked %",
+            description: "Share of the period the chamber was booked",
+            width: 120,
+            align: "center",
+            headerAlign: "center",
+            headerClassName: "custom-header-color",
+            renderCell: (params) => <Typography variant="body2">{`${params.value}%`}</Typography>,
+          },
+        ]
+      : [
     {
       field: "downtimeHours",
       headerName: "Downtime",
@@ -294,6 +325,7 @@ const ChamberRunHours = () => {
         <Typography variant="body2">{params.value == null ? "–" : `${params.value}%`}</Typography>
       ),
     },
+        ]),
     {
       field: "avgRunHoursPerMonth",
       headerName: "Avg Hours/Month",
@@ -368,9 +400,13 @@ const ChamberRunHours = () => {
       "Last Test": chamber.lastTestMonth,
       "Utilization %": chamber.utilizationPercent,
       "Utilization Level": chamber.utilizationLevel,
-      "Breakdowns": chamber.breakdowns,
-      "Downtime (hours)": chamber.downtimeHours,
-      "Availability %": chamber.availabilityPercent,
+      ...(ts2
+        ? { "Bookings": chamber.bookings, "Booked hours": chamber.bookedHours, "Booked %": chamber.bookedPercent }
+        : {
+            "Breakdowns": chamber.breakdowns,
+            "Downtime (hours)": chamber.downtimeHours,
+            "Availability %": chamber.availabilityPercent,
+          }),
       "Avg Hours/Month": chamber.avgRunHoursPerMonth,
     }));
 
@@ -387,7 +423,7 @@ const ChamberRunHours = () => {
 
     XLSX.writeFile(
       workbook,
-      `chamber-run-hours${chamberSuffix}${dateSuffix}.xlsx`,
+      `${ts2 ? "ts2-" : ""}chamber-run-hours${chamberSuffix}${dateSuffix}.xlsx`,
     );
     toast.success("Excel file exported successfully");
   };
@@ -497,7 +533,7 @@ const ChamberRunHours = () => {
           variant="h5"
           sx={{ mb: 1, fontWeight: "bold", color: "#003366" }}
         >
-          Chamber Run Hours Analysis
+          {ts2 ? "TS2 Machine Utilization" : "Chamber Run Hours Analysis"}
         </Typography>
         <Typography variant="body2" color="text.secondary">
           {hasActiveDateFilter
@@ -505,13 +541,23 @@ const ChamberRunHours = () => {
             : "Comprehensive lifetime statistics for all chambers"}
         </Typography>
         <Typography variant="caption" color="text.secondary">
-          Names of the same chamber (TCC-1, TCC-01) are added together, and a test on VIB-1 &amp; VIB-2 counts for both. Only the hours
-          inside the period count. Utilization: the share of the period the chamber was running; tests in it at the same time count once.
+          {ts2
+            ? "Run hours are those of the tests in the TS2 job cards; a test without a chamber counts for the one in the job card's slot booking. Only the hours inside the period, up to now, count. "
+            : "Names of the same chamber (TCC-1, TCC-01) are added together, and a test on VIB-1 & VIB-2 counts for both. Only the hours inside the period count. "}
+          Utilization: the share of the period the chamber was running; tests in it at the same time count once.
           {summary.testsWithoutStart
             ? ` ${summary.testsWithoutStart} test(s) with a duration but no start date are not counted.`
             : ""}
         </Typography>
       </Box>
+
+      {ts2 && summary.testsWithoutChamber > 0 && (
+        <Alert severity="warning" sx={{ mb: 3 }}>
+          {summary.testsWithoutChamber} test(s) in this period are not counted: no chamber is chosen in the job card and no slot booking tells it. Choose the
+          Chamber / Machine in Tests Performed of these job cards: {summary.jobcardsWithoutChamber.join(", ")}
+          {summary.moreWithoutChamber ? ` and ${summary.moreWithoutChamber} more` : ""}
+        </Alert>
+      )}
 
       {error && (
         <Alert severity="error" sx={{ mb: 3 }}>
@@ -558,11 +604,12 @@ const ChamberRunHours = () => {
         </Grid>
         <Grid item xs={12} sm={6} md>
           <KPICard
-            title="Total Downtime"
-            value={`${summary.downtimeHours || 0}h`}
-            icon={<BuildCircle />}
-            color="#d32f2f"
+            title={ts2 ? "Booked Hours" : "Total Downtime"}
+            value={`${(ts2 ? summary.bookedHours : summary.downtimeHours) || 0}h`}
+            icon={ts2 ? <EventAvailable /> : <BuildCircle />}
+            color={ts2 ? "#7b1fa2" : "#d32f2f"}
             subtitle={
+              ts2 ? `${summary.bookings || 0} slot bookings` :
               summary.avgAvailability == null
                 ? "From Breakdowns & Spares"
                 : `Average availability ${summary.avgAvailability}%`

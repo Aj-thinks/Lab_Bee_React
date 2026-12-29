@@ -45,7 +45,6 @@ import axios from "axios";
 import { serverBaseAddress } from "../Pages/APIPage";
 import InvoiceTable from "./InoviceTable";
 import EmptyCard from "../common/EmptyCard";
-import ChamberRunHours from "../Pages/ChamberRunHours";
 
 const Financials = () => {
   const [selectedDepartment, setSelectedDepartment] = useState("All");
@@ -542,7 +541,6 @@ const Financials = () => {
         >
           <Tab label="Overview" />
           <Tab label="Department Analysis" />
-          <Tab label="Chamber Run Hours" />
           <Tab label="Invoices Table" />
         </Tabs>
       </Box>
@@ -775,9 +773,7 @@ const Financials = () => {
         </Grid>
       )}
 
-      {tabValue === 2 && <ChamberRunHours />}
-
-      {tabValue === 3 && <InvoiceTable />}
+      {tabValue === 2 && <InvoiceTable />}
     </>
   );
 };

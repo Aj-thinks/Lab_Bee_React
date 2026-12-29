@@ -12,16 +12,12 @@
 import { AlignmentType, ImageRun, Paragraph, TextRun } from "docx";
 import { createCaptionParagraph, fitInBox } from "./Report_Functions/docxHelpers";
 import { createDataTablePage, dataTableValues } from "./TestGraphTable";
-import { FAMILIES, batchOfGroup, countSerials, dataPageModeOf, familyOf, reportBatches } from "./reportLayouts";
+import { FAMILIES, batchOfGroup, dataPageModeOf, familyOf, isStaged, isThermalStage, reportBatches } from "./reportLayouts";
+import { unitsOfTest } from "./eutSerials";
 import { documentMarker, isDocxDataUrl } from "./Report_Functions/embeddedDocuments";
 
 const BOX = { portrait: { w: 640, h: 460 }, landscape: { w: 940, h: 470 } };
 const norm = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
-const serialsOf = (text) =>
-  String(text || "")
-    .split(/[,;]/)
-    .map((s) => s.trim())
-    .filter(Boolean);
 
 // "GRAPHICAL REPRESENTATION OF TEST" and the files' headings: 11 pt bold, underlined, centred
 const heading = (text) =>
@@ -40,7 +36,7 @@ export const isDocumentFile = (p) => !/^image\//.test(p.mime || "image/");
  */
 const dataPageRows = (comprehensiveData, content, batches) => {
   const tests = comprehensiveData?.reportTestRows || [];
-  const isEss = content?.family === "ess";
+  const staged = isStaged(content);
   // TEST SEVERITY/PROFILE: the profile written in the builder's Table 03 row of this test,
   // else (a report of one test) any profile written there, else the job card's profile / standard
   const builderRows = content?.rows || [];
@@ -52,28 +48,18 @@ const dataPageRows = (comprehensiveData, content, batches) => {
     return { ...(t || {}), testProfile: filled(r) || t?.testProfile || t?.standard || "" };
   };
   // UNITS UNDER TEST of a batch: its serial numbers (Table 03's EUT serial of the batch, else the
-  // job card row's) -> the units with those serial numbers; else the report's one kind of unit
-  // with the batch's serial numbers and their count ("082 to 088 & 090 to 092" -> 10)
+  // job card row's) -> the units with those serial numbers, only the batch's own ones and their
+  // count; else the report's one kind of unit ("082 to 088 & 090 to 092" -> 10)
   const unitsOf = (row) => {
     const units = comprehensiveData?.currentTestEutRows || [];
     const typed = String(builderRows.find((x) => x.testId && String(x.testId) === String(row?.id))?.eutSerial || "").trim();
     const serial = typed && !/^refer/i.test(typed) ? typed : String(row?.eutSerialNo || "").trim();
-    if (!serial) return units;
-    const wanted = serialsOf(serial);
-    const mine = units.filter((u) => serialsOf(u.serialNo).some((x) => wanted.includes(x)));
-    // a unit row of the job card that has more serial numbers than this batch (001, 002, 003):
-    // only the batch's own ones (001) and their count
-    if (mine.length)
-      return mine.map((u) => {
-        const own = serialsOf(u.serialNo).filter((x) => wanted.includes(x));
-        return own.length < serialsOf(u.serialNo).length ? { ...u, serialNo: own.join(", "), qty: String(own.length) } : u;
-      });
-    if (units.length === 1) return [{ ...units[0], serialNo: serial, qty: String(countSerials(serial)) }];
-    return units;
+    return serial ? unitsOfTest(units, serial) : units;
   };
   // One table for all the batches: the first batch's start to the last batch's end, their profiles
+  // (of a report of different tests: its thermal ones)
   const allBatchesRow = () => {
-    const rows = batches.map((b) => withProfile(tests.find((t) => String(t.id) === b.testId)));
+    const rows = batches.filter((b) => isThermalStage(content, b.group)).map((b) => withProfile(tests.find((t) => String(t.id) === b.testId)));
     const unique = (key) => [...new Set(rows.map((r) => String(r[key] || "").trim()).filter(Boolean))].join(" / ");
     const time = (v) => (v && !Number.isNaN(new Date(v).getTime()) ? new Date(v).getTime() : null);
     const pick = (key, later) =>
@@ -89,7 +75,7 @@ const dataPageRows = (comprehensiveData, content, batches) => {
   const mainRow = (group) =>
     withProfile(
       tests.find((t) => group && norm(t.testName) === norm(group)) ||
-        (isEss ? tests.find((t) => familyOf("", t.testName) === "thermal") : null) ||
+        (staged ? tests.find((t) => familyOf("", t.testName) === "thermal") : null) ||
         comprehensiveData?.currentTestRow ||
         {}
     );
@@ -110,9 +96,11 @@ export const dataTablesOf = (comprehensiveData, content) => {
   const batches = reportBatches(content).filter((b) => tests.some((t) => String(t.id) === b.testId));
   const { withProfile, unitsOf, allBatchesRow, mainRow } = dataPageRows(comprehensiveData, content, batches);
   const units = comprehensiveData?.currentTestEutRows;
+  const thermal = batches.filter((b) => isThermalStage(content, b.group));
+  if (batches.length && !thermal.length) return [];
   if (batches.length && mode === "once") return [{ key: "all", title: "All batches", values: dataTableValues(allBatchesRow(), units) }];
   if (batches.length)
-    return batches.map((b) => {
+    return thermal.map((b) => {
       const row = tests.find((t) => String(t.id) === b.testId);
       return { key: b.testId, title: b.label, values: dataTableValues(withProfile(row), unitsOf(row)) };
     });
@@ -143,9 +131,9 @@ export const graphBlocks = async (comprehensiveData, reportConfig, embeds = []) 
     .split("\n")
     .map((x) => x.trim())
     .filter(Boolean);
-  const isEss = content.family === "ess";
-  // ESS: the test data page and the temperature note belong to the thermal sub-test only
-  const thermalPart = (group) => !isEss || familyOf("", group || "") === "thermal";
+  // ESS, different tests: the test data page and the temperature note belong to the thermal
+  // sub-tests only
+  const thermalPart = (group) => (batchOfGroup(group) == null && !isStaged(content)) || isThermalStage(content, group);
   const mode = family?.dataPage ? dataPageModeOf(content) : "none";
   const dataPagesDone = new Set(); // "main", or a batch's test row id
   const { withProfile, unitsOf, allBatchesRow, mainRow } = dataPageRows(comprehensiveData, content, batches);
@@ -183,7 +171,7 @@ export const graphBlocks = async (comprehensiveData, reportConfig, embeds = []) 
         // a batch report: "each" - a batch's own table before its graphs (none before other files);
         // "once" - one table of all the batches before the first graph
         const page =
-          !wanted || !(batchId || thermalPart(group))
+          !wanted || !thermalPart(group)
             ? null
             : batches.length && mode === "once"
               ? { key: "all", row: allBatchesRow(), units: comprehensiveData?.currentTestEutRows }
@@ -213,7 +201,7 @@ export const graphBlocks = async (comprehensiveData, reportConfig, embeds = []) 
       );
       const next = files[i + 1];
       const endsRun = !next || isDocumentFile(next) || (next.group || "").trim() !== (f.group || "").trim();
-      if (endsRun && (batchId || thermalPart(group))) {
+      if (endsRun && thermalPart(group)) {
         // e.g. "NOTE: In the above graph X-axis indicates Date & Time (Hour) and Y-axis ..."
         for (const line of noteLines) children.push(createCaptionParagraph(line, { alignment: "left" }));
       }

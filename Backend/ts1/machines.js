@@ -7,6 +7,7 @@
 
 const dayjs = require("dayjs");
 const { db } = require("../db");
+const { accessOf } = require("../access/accessControl");
 
 const query = (sql, params) => db.promise().query(sql, params).then(([rows]) => rows);
 const HOUR = 3600 * 1000;
@@ -179,14 +180,58 @@ function machineUsage({ finder, tests, breakdowns = [], from = null, to, now = D
 
 const isDay = (d) => /^\d{4}-\d{2}-\d{2}$/.test(String(d || "")) && dayjs(d).isValid();
 
+/** The period asked for (YYYY-MM-DD, both days included): { from, to } in ms, null when open; or { error } */
+function periodOf({ startDate, endDate }) {
+  if ((startDate && !isDay(startDate)) || (endDate && !isDay(endDate))) return { error: "Dates must be YYYY-MM-DD" };
+  if (startDate && endDate && startDate > endDate) return { error: "startDate cannot be after endDate." };
+  return {
+    from: startDate ? dayjs(startDate).startOf("day").valueOf() : null,
+    to: endDate ? dayjs(endDate).endOf("day").valueOf() + 1 : null,
+  };
+}
+
+/** What the run hours pages (TS1 and TS2) get: the machines, or the one asked for, and their totals */
+function usageReply(usage, chamber) {
+  const one = chamber && chamber !== "all";
+  const chambers = one ? usage.chambers.filter((c) => c.id === chamber) : usage.chambers;
+  const sum = (list, key) => list.reduce((s, c) => s + c[key], 0);
+  // the averages are of the lab's machines, not of names that are not in Chamber Specs
+  const listed = chambers.filter((c) => c.listed);
+  const averaged = listed.length ? listed : chambers;
+  const average = (key) => (averaged.length ? round(sum(averaged, key) / averaged.length) : 0);
+  return {
+    summary: {
+      totalChambers: chambers.length,
+      totalRunHours: round(sum(chambers, "totalRunHours")),
+      totalTests: one ? sum(chambers, "totalTests") : usage.tests, // a test on both shakers is one test
+      avgRunHoursPerChamber: average("totalRunHours"),
+      avgUtilization: average("utilizationPercent"),
+      downtimeHours: round(sum(chambers, "downtimeHours")),
+      avgAvailability: usage.periodHours ? average("availabilityPercent") : null,
+      testsWithoutStart: usage.untimed,
+      dateRange: {
+        start: dayjs(usage.since).format("YYYY-MM-DD"),
+        // the last moment counted: midnight belongs to the day before
+        end: dayjs(usage.until - 1).format("YYYY-MM-DD"),
+        totalDays: usage.days,
+        availableHours: round(usage.periodHours),
+      },
+    },
+    chambers,
+    options: usage.chambers.map((c) => ({ value: c.id, label: c.name })).sort((a, b) => a.label.localeCompare(b.label)),
+  };
+}
+
 function machineUsageAPIs(app) {
-  // Machine wise run hours, utilisation and downtime (Home > Chamber Run Hours).
+  // Machine wise run hours, utilisation and downtime (TS1 > Chamber Run Hours).
   // startDate / endDate: YYYY-MM-DD, both days included; chamber: one machine's id
   app.get("/api/chamber-lifetime-totals", async (req, res) => {
     try {
-      const { chamber, startDate, endDate } = req.query;
-      if ((startDate && !isDay(startDate)) || (endDate && !isDay(endDate))) return res.status(400).json({ error: "Dates must be YYYY-MM-DD" });
-      if (startDate && endDate && startDate > endDate) return res.status(400).json({ error: "startDate cannot be after endDate." });
+      const access = await accessOf(req.session?.user_id);
+      if (!access) return res.status(401).json({ error: "Please log in again" });
+      if (!access.menus.includes("ts1_utilization")) return res.status(403).json({ error: "You don't have access to the TS1 chamber run hours" });
+      const period = periodOf(req.query);
+      if (period.error) return res.status(400).json({ error: period.error });
       const [finder, tests, breakdowns] = await Promise.all([
         loadMachines(),
         query("SELECT id, testChamber, startDate, endDate, actualTestDuration, unit FROM tests_details WHERE testChamber IS NOT NULL AND testChamber <> ''"),
@@ -199,37 +244,10 @@ function machineUsageAPIs(app) {
         finder,
         tests,
         breakdowns: breakdowns.map((b) => ({ ...b, machines: finder.ofCalibration(b) })),
-        from: startDate ? dayjs(startDate).startOf("day").valueOf() : null,
-        to: endDate ? dayjs(endDate).endOf("day").valueOf() + 1 : null,
+        from: period.from,
+        to: period.to,
       });
-      const one = chamber && chamber !== "all";
-      const chambers = one ? usage.chambers.filter((c) => c.id === chamber) : usage.chambers;
-      const sum = (list, key) => list.reduce((s, c) => s + c[key], 0);
-      // the averages are of the lab's machines, not of names that are not in Chamber Specs
-      const listed = chambers.filter((c) => c.listed);
-      const averaged = listed.length ? listed : chambers;
-      const average = (key) => (averaged.length ? round(sum(averaged, key) / averaged.length) : 0);
-      res.json({
-        summary: {
-          totalChambers: chambers.length,
-          totalRunHours: round(sum(chambers, "totalRunHours")),
-          totalTests: one ? sum(chambers, "totalTests") : usage.tests, // a test on both shakers is one test
-          avgRunHoursPerChamber: average("totalRunHours"),
-          avgUtilization: average("utilizationPercent"),
-          downtimeHours: round(sum(chambers, "downtimeHours")),
-          avgAvailability: usage.periodHours ? average("availabilityPercent") : null,
-          testsWithoutStart: usage.untimed,
-          dateRange: {
-            start: dayjs(usage.since).format("YYYY-MM-DD"),
-            // the last moment counted: midnight belongs to the day before
-            end: dayjs(usage.until - 1).format("YYYY-MM-DD"),
-            totalDays: usage.days,
-            availableHours: round(usage.periodHours),
-          },
-        },
-        chambers,
-        options: usage.chambers.map((c) => ({ value: c.id, label: c.name })).sort((a, b) => a.label.localeCompare(b.label)),
-      });
+      res.json(usageReply(usage, req.query.chamber));
     } catch (err) {
       console.error("Machine usage error:", err);
       res.status(500).json({ error: "Failed to fetch chamber run hours" });
@@ -237,4 +255,4 @@ function machineUsageAPIs(app) {
   });
 }
 
-module.exports = { machineUsageAPIs, machineUsage, machineFinder, loadMachines, coveredHours };
+module.exports = { machineUsageAPIs, machineUsage, usageReply, periodOf, machineFinder, loadMachines, coveredHours };

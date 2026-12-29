@@ -22,8 +22,8 @@ const fail = (status, message) => Object.assign(new Error(message), { status });
 const MENU_KEYS = [
   "home", "org_docs", "assistant",
   "rfq_inbox", "rfq_dashboard", "future_scope", "quotations", "sales_leads", "quotation_essentials", "quotation_settings", "marketing",
-  "ts1_jobcards", "ts1_jc_allocation", "ts1_reports", "ts1_graph_maker", "ts1_slot_booking", "ts1_chambers", "ts1_breakdowns", "ts1_hours", "ts1_jc_essentials", "ts1_jc_settings",
-  "ts2_jobcards", "ts2_jc_allocation", "ts2_slot_booking", "ts2_calibration",
+  "ts1_jobcards", "ts1_jc_allocation", "ts1_reports", "ts1_graph_maker", "ts1_slot_booking", "ts1_chambers", "ts1_breakdowns", "ts1_utilization", "ts1_hours", "ts1_jc_essentials", "ts1_jc_settings",
+  "ts2_jobcards", "ts2_jc_allocation", "ts2_slot_booking", "ts2_calibration", "ts2_utilization",
   "nabl_scope", "test_types", "test_pricing", "chamber_specs", "test_durations",
   "projects",
   "user_management", "ai_compare", "enquiry_automation",
@@ -114,6 +114,8 @@ async function ensureTables() {
 // Menu items added after the first run: given once to these departments (Administration
 // can change it in Users & Access afterwards). Skipped when anyone already has the item.
 // [key, departments, roles]
+// (jc_export, the Excel export of job cards, and ts1_utilization, the TS1 Chamber Run Hours, are
+// given to nobody: Administration only, unless ticked)
 const NEW_MENUS = [
   ["ts1_jc_allocation", ["TS1 Testing"]],
   ["ts2_jc_allocation", ["TS2 Testing"]],
@@ -122,10 +124,10 @@ const NEW_MENUS = [
   // The EUT / test tables in the TS1 job card preview: the departments that saw them before it
   // could be ticked (Administration always sees them)
   ["ts1_jc_test_tables", ["TS1 Testing", "Reports & Scrutiny", "Accounts"]],
-  // Export of TS1 / TS2 job cards to Excel (customer contacts in bulk, so not every department)
-  ["jc_export", ["Accounts", "Marketing", "Reports & Scrutiny"], ["Lab Manager"]],
   // Leads & Follow-ups: the sales teams
   ["sales_leads", ["Marketing", "Accounts"]],
+  // Run hours and utilisation of the TS2 chambers
+  ["ts2_utilization", ["TS2 Testing"]],
 ];
 // New items given once to everyone who has another item: [key, copied from]
 const COPIED_MENUS = [

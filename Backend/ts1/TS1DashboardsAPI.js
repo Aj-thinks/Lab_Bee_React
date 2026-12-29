@@ -13,7 +13,20 @@ const { loadMachines } = require("./machines");
 const query = (sql, params) => db.promise().query(sql, params).then(([rows]) => rows);
 
 const CLOSED = ["Close", "Closed"];
-const STAGE_ORDER = ["to_prepare", "prepared", "returned", "changes_requested", "in_review", "reviewed", "draft_sent", "accepted", "final_issued"];
+// The steps of a report on its way to the customer, for "Where the reports are now". Each says
+// who has to do what; stages / waits: the reports in it, also the filter the Reports page opens with
+const STEPS_NOW = [
+  { key: "to_prepare", name: "To prepare", who: "Reports team", todo: "Test finished, no report yet", stages: ["to_prepare"] },
+  { key: "drafting", name: "Draft being worked on", who: "Reports team", todo: "Finish or correct the draft, then send it for review", stages: ["prepared", "returned", "changes_requested"] },
+  { key: "in_review", name: "In review", who: "Quality / Lab Manager", todo: "Approve the draft or return it", stages: ["in_review"] },
+  { key: "reviewed", name: "Ready to send", who: "Reports team", todo: "Send the draft to the customer", stages: ["reviewed"] },
+  { key: "customer", name: "With the customer", who: "Customer", todo: "Waiting for their answer to the draft", stages: ["draft_sent"] },
+  { key: "accounts", name: "Waiting for Accounts", who: "Accounts", todo: "Customer accepted: Accounts' OK is needed", stages: ["accepted"], waits: "accounts" },
+  { key: "final", name: "Make the final", who: "Reports team", todo: "Accepted and OK from Accounts: issue the final", stages: ["accepted"], waits: "team" },
+];
+// An event that updated the same draft version again is no new draft
+const isNewDraft = (e) => e.action === "draft" && !/^Draft version \d+ updated$/.test(e.note || "");
+const ISSUED = ["final_issued", "reissued", "amended"]; // an amended final is logged as "amended"
 const WAITS = { team: "Reports team", reviewers: "Quality / Lab Manager", customer: "Customer", accounts: "Accounts" };
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
@@ -85,6 +98,21 @@ const ageBands = (items, ageOf, bands) =>
 
 // ---- Reports --------------------------------------------------------------------------------
 
+// workflow id -> when the last test of the report ended
+async function lastTestEnds(workflowIds) {
+  if (!workflowIds.length) return new Map();
+  const flows = await query("SELECT id, test_detail_id, test_ids FROM ts1_report_workflow WHERE id IN (?)", [workflowIds]);
+  const rowsOf = (w) => {
+    const list = typeof w.test_ids === "string" ? JSON.parse(w.test_ids || "[]") : w.test_ids || [];
+    return list.length ? list.map(Number) : [w.test_detail_id];
+  };
+  const testIds = [...new Set(flows.flatMap(rowsOf))];
+  const ends = new Map((testIds.length ? await query("SELECT id, endDate FROM tests_details WHERE id IN (?)", [testIds]) : []).map((t) => [t.id, t.endDate]));
+  return new Map(
+    flows.map((w) => [w.id, rowsOf(w).map((id) => ends.get(id)).filter(Boolean).reduce((a, b) => (!a || dayjs(b).isAfter(a) ? b : a), null)]),
+  );
+}
+
 async function reportsDashboard(req) {
   const me = await adminOnly(req);
   const { since, until, days, from, to } = periodOf(req);
@@ -97,7 +125,9 @@ async function reportsDashboard(req) {
   const reports = (await collect(me, { days: 1500 }))
     .filter((r) => !r.stageSince || !dayjs(r.stageSince).isAfter(now))
     .filter((r) => has(r.jcNumber, r.company, r.testName, r.reportNumber));
-  const open = reports.filter((r) => (r.stage === "final_issued" ? !r.finalSent : r.stage !== "withdrawn"));
+  // open: no final yet. A final issued but not marked as sent is counted on its own (notMarkedSent)
+  const open = reports.filter((r) => !["final_issued", "withdrawn"].includes(r.stage));
+  const notMarkedSent = reports.filter((r) => r.stage === "final_issued" && !r.finalSent);
   const held = open.filter((r) => r.onHold);
   const active = open.filter((r) => !r.onHold);
   const ours = active.filter((r) => r.waitsOn !== "customer");
@@ -106,7 +136,7 @@ async function reportsDashboard(req) {
   // Events of the period, and of the last 24 hours (which may be outside a chosen range)
   const eventsFrom = since.isBefore(dayAgo) ? since : dayAgo;
   const allEvents = await query(
-    `SELECT e.workflow_id, e.action, e.done_by, e.done_at FROM ts1_report_events e
+    `SELECT e.workflow_id, e.action, e.note, e.done_by, e.done_at FROM ts1_report_events e
      ${text ? "JOIN ts1_report_workflow w ON w.id = e.workflow_id LEFT JOIN bea_jobcards j ON j.jc_number = w.jc_number" : ""}
      WHERE e.workflow_id > 0 AND e.done_at >= ?
      ${text ? "AND (w.jc_number LIKE ? OR w.test_name LIKE ? OR w.report_number LIKE ? OR j.company_name LIKE ?)" : ""}
@@ -115,7 +145,7 @@ async function reportsDashboard(req) {
   );
   const periodEvents = allEvents.filter((e) => within(e.done_at, since, until));
   const inLastDay = allEvents.filter((e) => within(e.done_at, dayAgo, now));
-  const countOf = (list, actions) => list.filter((e) => actions.includes(e.action)).length;
+  const countOf = (list, actions) => list.filter((e) => (e.action === "draft" ? actions.includes("draft") && isNewDraft(e) : actions.includes(e.action))).length;
 
   const [ended] = await query(
     `SELECT COUNT(*) AS n FROM tests_details t JOIN bea_jobcards j ON j.jc_number = t.jc_number
@@ -129,17 +159,17 @@ async function reportsDashboard(req) {
   const ids = [...new Set(periodEvents.map((e) => e.workflow_id))];
   const history = ids.length
     ? await query(
-        `SELECT e.workflow_id, e.action, e.done_at, t.endDate
+        `SELECT e.workflow_id, e.action, e.done_at
          FROM ts1_report_events e
-         JOIN ts1_report_workflow w ON w.id = e.workflow_id
-         LEFT JOIN tests_details t ON t.id = w.test_detail_id
          WHERE e.workflow_id IN (?) ORDER BY e.done_at, e.id`,
         [ids],
       )
     : [];
+  // a report of several tests can only be made once the last of them has ended
+  const endOf = await lastTestEnds(ids);
   const byReport = new Map();
   for (const e of history) {
-    const h = byReport.get(e.workflow_id) || { end: e.endDate, first: {} };
+    const h = byReport.get(e.workflow_id) || { end: endOf.get(e.workflow_id) || null, first: {} };
     h.first[e.action] ||= e.done_at;
     byReport.set(e.workflow_id, h);
   }
@@ -156,7 +186,8 @@ async function reportsDashboard(req) {
     span("review", first.send_review, first.approve);
     span("send", reviewedAt, first.draft_sent);
     span("customer", first.draft_sent, first.customer_accepted);
-    span("total", end, first.final_issued);
+    // (a final made outside Lab Bee was not made in these steps)
+    if (!first.outside_final) span("total", end, first.final_issued);
     if (end && first.draft_sent && within(first.draft_sent, since, until)) {
       sentCount += 1;
       if (between(end, first.draft_sent) <= allowedHours) onTime += 1;
@@ -174,14 +205,14 @@ async function reportsDashboard(req) {
   const trend = buckets(since, until, days);
   for (const e of periodEvents) {
     if (e.action === "draft_sent") trend.add(e.done_at, "a");
-    if (e.action === "final_issued" || e.action === "reissued") trend.add(e.done_at, "b");
+    if (ISSUED.includes(e.action)) trend.add(e.done_at, "b");
   }
 
   const people = new Map();
   for (const e of periodEvents) {
     if (!e.done_by) continue;
     const p = people.get(e.done_by) || { name: e.done_by, drafts: 0, reviews: 0, sent: 0 };
-    if (e.action === "draft") p.drafts += 1;
+    if (isNewDraft(e)) p.drafts += 1;
     if (["approve", "return", "skip_review"].includes(e.action)) p.reviews += 1;
     if (["draft_sent", "final_sent"].includes(e.action)) p.sent += 1;
     people.set(e.done_by, p);
@@ -196,7 +227,9 @@ async function reportsDashboard(req) {
     customers.set(k, c);
   }
 
-  const stageText = (s) => (s === "to_prepare" ? "To prepare" : s === "final_issued" ? "Final not sent yet" : STAGES[s] || s);
+  const stageText = (s) => (s === "to_prepare" ? "To prepare" : STAGES[s] || s);
+  const inStep = (s) => active.filter((r) => s.stages.includes(r.stage) && (!s.waits || r.waitsOn === s.waits));
+  const oldestDays = (list) => (list.length ? Math.floor(Math.max(...list.map(ageHours)) / 24) : null);
   return {
     days,
     from,
@@ -206,14 +239,12 @@ async function reportsDashboard(req) {
       sent: countOf(inLastDay, ["draft_sent", "final_sent"]),
       drafts_sent: countOf(inLastDay, ["draft_sent"]),
       finals_sent: countOf(inLastDay, ["final_sent"]),
-      finals_issued: countOf(inLastDay, ["final_issued", "reissued"]),
+      finals_issued: countOf(inLastDay, ISSUED),
       drafts_made: countOf(inLastDay, ["draft"]),
       reviewed: countOf(inLastDay, ["approve", "skip_review"]),
       returned: countOf(inLastDay, ["return"]),
       accepted: countOf(inLastDay, ["customer_accepted"]),
       tests_ended: ended.n,
-      new_pending: ours.filter((r) => ageHours(r) < 24).length,
-      pending_over_24: ours.filter((r) => ageHours(r) >= 24).length,
     },
     now: {
       open: active.length,
@@ -221,24 +252,27 @@ async function reportsDashboard(req) {
       with_customer: active.length - ours.length,
       overdue: active.filter((r) => r.overdue).length,
       on_hold: held.length,
-      to_prepare: active.filter((r) => r.stage === "to_prepare").length,
-      in_review: active.filter((r) => r.stage === "in_review").length,
-      waiting_accounts: active.filter((r) => r.waitsOn === "accounts").length,
-      by_stage: STAGE_ORDER.map((s) => ({ name: stageText(s), value: active.filter((r) => r.stage === s).length })).filter((x) => x.value),
-      by_wait: Object.entries(WAITS).map(([k, name]) => ({ name, value: active.filter((r) => r.waitsOn === k).length })),
+      final_not_sent: notMarkedSent.length,
+      steps: STEPS_NOW.map((s) => {
+        const list = inStep(s);
+        return { ...s, count: list.length, overdue: list.filter((r) => r.overdue).length, oldest_days: oldestDays(list) };
+      }),
       ageing: ageBands(ours, (r) => ageHours(r) / 24, [["Under 1 day", 0, 1], ["1 to 3 days", 1, 3], ["3 to 7 days", 3, 7], ["7 to 14 days", 7, 14], ["Over 14 days", 14, Infinity]]),
     },
     period: {
       drafts_made: countOf(periodEvents, ["draft"]),
       drafts_sent: countOf(periodEvents, ["draft_sent"]),
-      finals_issued: countOf(periodEvents, ["final_issued", "reissued"]),
+      finals_issued: countOf(periodEvents, ISSUED),
       finals_sent: countOf(periodEvents, ["final_sent"]),
       review_skipped: countOf(periodEvents, ["skip_review"]),
       on_time_pct: pct(onTime, sentCount),
       return_pct: pct(returnedReports, judgedReports.size),
       changes_pct: pct(changedReports, customerReports.size),
       median_hours: Object.fromEntries(Object.entries(spans).map(([k, v]) => [k, median(v)])),
+      timed: { sent: sentCount, reviewed: judgedReports.size, customer: customerReports.size },
       allowed_days: allowedHours / 24,
+      // Reports > Settings > Teams & due dates, for each step
+      due_days: { prepare: Number(due.prepare) || null, review: Number(due.review) || null, send: Number(due.send) || null, customer: Number(due.customer) || null },
     },
     trend: trend.list(),
     people: [...people.values()].filter((p) => p.drafts + p.reviews + p.sent > 0).sort((a, b) => b.drafts + b.reviews + b.sent - (a.drafts + a.reviews + a.sent)),

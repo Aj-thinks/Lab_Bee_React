@@ -49,6 +49,12 @@ import TablePeriodFilter, { usePeriodFilter } from "../../common/TablePeriodFilt
 import { thisMonth } from "../Dashboards/dashboardParts";
 
 const ACTIVE = ["to_prepare", "prepared", "in_review", "returned", "reviewed", "draft_sent", "changes_requested", "accepted"];
+// The stages to filter by; the ones where the draft is being worked on also together
+const DRAFTING = ["prepared", "returned", "changes_requested"];
+const STAGE_CHOICES = [
+  ...ACTIVE.map((s) => [s, STAGE_TEXT[s]]),
+  [DRAFTING.join(","), "Draft being worked on (prepared, returned, changes asked)"],
+];
 const byDue = (a, b) => {
   if (a.overdue !== b.overdue) return a.overdue ? -1 : 1;
   const x = a.dueAt ? new Date(a.dueAt).getTime() : Infinity;
@@ -344,14 +350,15 @@ export default function ReportsBoard() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [tab, setTab] = useState(params.get("tab") || "mine");
-  const [stage, setStage] = useState("");
-  const [waits, setWaits] = useState("");
-  const [overdueOnly, setOverdueOnly] = useState(false);
+  // the Reports dashboard opens the page with its filters: ?tab=progress&all=1&stage=..&waits=..&overdue=1
+  const [stage, setStage] = useState(STAGE_CHOICES.some(([k]) => k === params.get("stage")) ? params.get("stage") : "");
+  const [waits, setWaits] = useState(WAITS_TEXT[params.get("waits")] ? params.get("waits") : "");
+  const [overdueOnly, setOverdueOnly] = useState(params.get("overdue") === "1");
   const [page, setPage] = useState(0);
   const [perPage, setPerPage] = useState(25);
   const [settings, setSettings] = useState(false);
   const [amendOlder, setAmendOlder] = useState(false);
-  const pf = usePeriodFilter(thisMonth());
+  const pf = usePeriodFilter(params.get("all") === "1" ? { kind: "days", days: 0 } : thisMonth());
   const openId = parseInt(params.get("open")) || null;
 
   // finished reports back to the start of the chosen period (all time: 10 years)
@@ -399,7 +406,7 @@ export default function ReportsBoard() {
   const rows = useMemo(() => {
     const base = lists[tab] || [];
     if (tab !== "progress") return base;
-    return base.filter((r) => (!stage || r.stage === stage) && (!waits || r.waitsOn === waits) && (!overdueOnly || r.overdue));
+    return base.filter((r) => (!stage || stage.split(",").includes(r.stage)) && (!waits || r.waitsOn === waits) && (!overdueOnly || r.overdue));
   }, [lists, tab, stage, waits, overdueOnly]);
   useEffect(() => setPage(0), [tab, stage, waits, overdueOnly, pf.filter, pf.search]);
   const shown = rows.slice(page * perPage, page * perPage + perPage);
@@ -522,9 +529,9 @@ export default function ReportsBoard() {
             <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} alignItems={{ sm: "center" }} sx={{ mt: 1 }}>
               <TextField select size="small" label="Stage" value={stage} onChange={(e) => setStage(e.target.value)} sx={{ minWidth: 200 }}>
                 <MenuItem value="">All stages</MenuItem>
-                {ACTIVE.map((s) => (
-                  <MenuItem key={s} value={s}>
-                    {STAGE_TEXT[s]}
+                {STAGE_CHOICES.map(([k, text]) => (
+                  <MenuItem key={k} value={k}>
+                    {text}
                   </MenuItem>
                 ))}
               </TextField>

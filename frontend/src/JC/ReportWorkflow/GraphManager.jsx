@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Alert,
   Box,
@@ -28,7 +28,7 @@ import GraphMaker from "../../GraphMaker/GraphMaker";
 import { toast } from "react-toastify";
 import { errorText } from "./reportWorkflow";
 import { deletePhoto, isReportPhoto, listPhotos, photoThumb, prepareGraphFile, reorderPhotos, updatePhoto, uploadPhotos } from "./reportPhotos";
-import { FAMILIES, batchGroup, batchOfGroup, dataPageModeOf, familyOf, groupTitle, photoModeOf, reportBatches, samplesOf } from "../../Reports/reportLayouts";
+import { FAMILIES, batchGroup, batchOfGroup, dataPageModeOf, groupTitle, isStaged, isThermalStage, photoModeOf, photosInReport, reportBatches, samplesOf } from "../../Reports/reportLayouts";
 
 const isImage = (f) => /^image\//.test(f.mime || "");
 const END = "@@end"; // the part of an ESS report after its stages
@@ -85,9 +85,15 @@ export default function GraphManager({ testDetailId, content, onChanged }) {
   const family = FAMILIES[content?.family];
   const sampleWise = photoModeOf(content) === "sample";
   const places = sampleWise ? samplesOf(content, photos) : [];
-  const byStage = sampleWise && family?.photoGroups === "test";
+  const byStage = sampleWise && isStaged(content);
   // an ESS batch is a thermal cycling batch
-  const isThermal = (place) => batchOfGroup(place) != null || familyOf("", place) === "thermal";
+  const isThermal = (place) => isThermalStage(content, place);
+  const stageName = (place) =>
+    batchOfGroup(place) == null
+      ? place.replace(/\s*test setup$/i, "")
+      : content?.family === "sequence"
+        ? groupTitle(content, place)
+        : `Thermal cycling ${groupTitle(content, place)}`;
   const sectionOf = (f) => (places.includes((f.group || "").trim()) ? f.group.trim() : END);
   const batches = !byStage && family?.dataPage ? reportBatches(content) : [];
   const batchOf = (f) => {
@@ -95,10 +101,13 @@ export default function GraphManager({ testDetailId, content, onChanged }) {
     return batches.some((b) => b.testId === id) ? id : null;
   };
 
+  const contentNow = useRef(content);
+  contentNow.current = content;
   const load = useCallback(() => {
     if (!testDetailId) return;
     listPhotos(testDetailId)
-      .then((list) => {
+      .then((all) => {
+        const list = photosInReport(contentNow.current, all);
         setFiles(list.filter((p) => p.phase === "graph"));
         setPhotos(list.filter(isReportPhoto));
       })
@@ -387,10 +396,11 @@ export default function GraphManager({ testDetailId, content, onChanged }) {
                 <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
                   <Box sx={{ flex: 1, minWidth: 0 }}>
                     <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
-                      {batchOfGroup(place) != null ? `Thermal cycling ${groupTitle(content, place)}` : place.replace(/\s*test setup$/i, "")} graphs
+                      {stageName(place)} graphs
                     </Typography>
                     <Typography variant="caption" color="text.secondary">
-                      {isThermal(place) ? "The test data page prints before the first graph image." : "All batches and axes of this run, in the order listed."}
+                      {isThermal(place)
+                        ? "The test data page prints before the first graph image." : "All batches and axes of this run, in the order listed."}
                     </Typography>
                   </Box>
                   {addButton(place, "Add files")}

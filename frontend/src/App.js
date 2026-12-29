@@ -36,6 +36,7 @@ import EmiJobcard from "./EMI/EmiJobcard";
 import EMIJCDashboard from "./EMI/EMIJCDashboard";
 import EMISlotBooking from "./EMI/EMISlotBooking";
 import EMICalibration from "./EMI/EMICalibration";
+import ChamberRunHours from "./Pages/ChamberRunHours";
 import ProjectManagementDashboard from "./projectManagement/ProjectsDashboard";
 import Financials from "./PO/Financials";
 import { Box, LinearProgress, Typography } from "@mui/material";
@@ -237,6 +238,14 @@ function App() {
             element={
               <ProtectedRoute>
                 <ReportsBoard />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="chamber_run_hours"
+            element={
+              <ProtectedRoute>
+                <ChamberRunHours />
               </ProtectedRoute>
             }
           />
@@ -481,6 +490,15 @@ function App() {
             element={
               <ProtectedRoute>
                 <EMICalibration />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="emi_utilization"
+            element={
+              <ProtectedRoute>
+                <ChamberRunHours lab="TS2" />
               </ProtectedRoute>
             }
           />

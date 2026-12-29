@@ -158,7 +158,8 @@ export const createGeneralInfoTable = (comprehensiveData, reportConfig) => {
     ],
     [
       "Applicable Test Method /Standard",
-      [line(text(d.currentTest_standard || "N/A"))],
+      // every standard of a report of several test rows
+      [line(text(d.report_standard || d.currentTest_standard || "N/A"))],
     ],
     // the job card's Test Discipline (Electrical, Mechanical...) and Test Category (the group:
     // Environmental, Screening...), as "Electrical / Environmental"

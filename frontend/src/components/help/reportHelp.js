@@ -30,7 +30,7 @@ export const REPORT_HELP = {
       points: [
         "The job card is saved and the test row has its end date. Only then does the report show as To prepare on the job card and on the Reports page.",
         "Test Category and Test Discipline on the job card - both are printed in Table 01, row 8 Test Discipline/Group, as e.g. Electrical / Environmental. Fill both in.",
-        "EUT serial numbers - the EUT serial no. of the test row decides which EUTs go into Table 02. When none match (e.g. As attached), all the job card's EUTs are used and the builder says so; change them there.",
+        "EUT serial numbers - the EUT serial no. of the test row decides which EUTs go into Table 02. Write them as a list (001, 002) or a range (082 to 088). For batches, put each batch's own serial numbers in its test row: Table 02 then has one row per batch, also when the job card lists all the samples in one EUT row. When none match (e.g. As attached), all the job card's EUTs are used and the builder says so, and it names serial numbers that are not in the job card.",
         "A test done only for R&D can be marked No report (R&D) on the job card: no report is then expected for it.",
         "A test row with the instruction Hold Report shows a Hold report chip: prepare it only when told.",
       ],
@@ -52,6 +52,10 @@ export const REPORT_HELP = {
       points: [
         "One test row - press Report on the row once the test has ended.",
         "Several rows in one report (batches of a test, or the stages of an ESS test) - tick the rows, then press Make one report (Make the ESS report) above the table.",
+        "Different tests in one report (e.g. Thermal Cycling, Vibration, Pre Random Vibration, Thermal Cycling, Post Random Vibration) - tick the rows in the order they must print and press Make one report. Each row is a stage of its own, in that order.",
+        "Order - the tests print in the order you tick them (rows 6, 5, 4 if ticked so). The bar above the table shows the order; Change order moves them.",
+        "Add a test to a report already prepared - press Add / arrange tests under Open report (or Tests in this report in the builder). Add another finished test of the job card, take one out, or move them up and down, then generate the draft again. What was typed for the other tests stays. The first test the report was made for can be moved but not taken out. A test in another report must be taken out of that report first. A report already reviewed goes back to Prepared and is reviewed again; an issued final must be amended first.",
+        "A test taken out can be reported again on its own. Its photos and graphs are kept, not printed, and come back if it is added again.",
         "Open report on a row opens the report it belongs to. If the saved work covers other rows of the job card, they join the report by themselves (a message says which).",
         "The report builder opens. What you type is saved every few seconds (and with Save progress); close it and come back later, anyone can continue it.",
         "Start over (in the builder) forgets what was typed and starts again from the job card. Photos, graphs and attachments stay.",
@@ -72,9 +76,9 @@ export const REPORT_HELP = {
     {
       heading: "6. Builder step 2: Report Content",
       points: [
-        "Report layout and title - the layout is picked from the test (thermal, vibration, ESS ...) and decides which tables and pages the report has. The title is printed as ... TEST REPORT.",
-        "Table 02 EUT details - filled with this test's EUTs. Fill again from the job card, choose others from all the job card's EUTs, or add, change and remove rows. When the list of serial numbers is long, write Refer Annexure-1 and add the list as an attachment (step 4).",
-        "Table 03 tests conducted - one row per test or batch. Split a test into more rows when the report lists its parts. The first column, the specification heading and lines can be changed.",
+        "Report layout and title - the layout is picked from the tests (thermal, vibration, ESS, different tests in one report ...) and decides which tables and pages the report has. The title is printed as ... TEST REPORT.",
+        "Table 02 EUT details - filled with the EUTs of the ticked test rows, one row per batch. Fill again from the job card, choose others from all the job card's EUTs, or add, change and remove rows. When the list of serial numbers is long, write Refer Annexure-1 and add the list as an attachment (step 4).",
+        "Table 03 tests conducted - one row per test or batch. The arrows change the order; the photos, test data tables and graphs follow it. The test profile comes from the job card's test with the same name (Thermal Cycling, Burn-In ...); when none fits, pick one under the empty field. Split a test into more rows when the report lists its parts. The first column, the specification heading and lines can be changed.",
         "Notes under Table 03 - printed as typed.",
         "Your own tables (optional) - a title, column headings separated by |, and one row per line with cells separated by |. They print after Table 03 as Table 04, 05 ...",
         "Test data table before the graphs, and the note under the graph - whether the TEST DESCRIPTION and UNITS UNDER TEST tables print (once, or for each batch), and the note printed under the graphs.",
@@ -84,7 +88,7 @@ export const REPORT_HELP = {
       heading: "7. Builder step 3: Photos (Appendix A)",
       points: [
         "Upload photos into their place - Before test, Test setup, X / Y / Z axis (vibration), During test, After test.",
-        "How the photos are arranged - All together, or Sample wise (each sample, batch or ESS stage with its own photos). Photos not given to a sample print first; drag them to a sample.",
+        "How the photos are arranged - All together, or Sample wise (each sample, batch, ESS stage or test with its own photos). Photos not given to a sample print first; drag them to a sample.",
         "Size - half-size photos print two side by side; set a photo to full size to print it alone, full width.",
         "Label and caption - a label (e.g. the sample serial number) is printed above or below the photo, left, centre or right; type it before uploading to put it on every photo of that upload. A caption goes under the photo.",
         "Order - drag photos, or use the arrows. Pages - choose where new pages start; switch one off when it leaves a big empty space.",
@@ -176,6 +180,7 @@ export const REPORT_HELP = {
       points: [
         "In progress - every report not yet issued, with its stage, who it waits for (reports team, Quality, customer or Accounts) and its due date. It opens on the current month; Show all time shows older ones. Click a report for its page: versions, history, upload and final steps.",
         "Issued - final reports, their PDFs, customer links and QR codes.",
+        "Dashboard - where every open report is now: one box per step with how many reports, who has to act, and how many are overdue. Click a box to see its reports. Below it, the reports waiting longest and what was done in the last 24 hours. The period at the bottom shows how a month or a date range went: drafts and finals, how many were sent on time, and how long each step took.",
         "Settings > Report checks - what must be ticked on each report, who ticks it, and whether it is needed before the final.",
         "Settings > Signatories - names, designations and signature images printed for Prepared / Reviewed / Authorized; Shown on reports chooses who is printed in each place (Automatic = who usually signs there). A signatory can be made inactive or deleted.",
         "Settings > Report images - the lab logo in the report header, the NABL mark, stamps and other images, each with the dates it is valid.",
@@ -186,6 +191,7 @@ export const REPORT_HELP = {
       heading: "17. Good to know",
       points: [
         "Batch reports - each batch gets its own photos, test data table and graphs, in the order of Table 03.",
+        "Different tests in one report - each test gets its own photos and graphs, in the order of Table 03; the test data table prints before the graphs of the thermal and climatic tests. A draft saved before December 2026 keeps its old layout: choose Different tests in one report under Report layout.",
         "The preview is a close copy of Word; page breaks can differ slightly. The downloaded Word file is the real report.",
         "Graph quality - graphs are stored as uploaded and Word is told not to compress pictures, so they stay sharp in the PDF. A graph uploaded with an older Lab Bee (before December 2026) may have been made smaller: if it looks blurred, upload it again.",
         "A file the web server refuses as too large - ask the administrator to raise the upload limit (client_max_body_size in nginx).",

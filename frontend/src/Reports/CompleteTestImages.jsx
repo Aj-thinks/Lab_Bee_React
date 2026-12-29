@@ -242,8 +242,13 @@ export const testPhotoParts = (comprehensiveData, reportConfig) => {
     const own = photos.filter((p) => (p.group || "").trim() === label);
     const batch = batchOfGroup(label) != null;
     const setupOnly = own.every((p) => p.phase === "setup");
+    // different tests in one report: "RANDOM VIBRATION TEST SETUP PHOTOS"
+    const named = batch && content?.family === "sequence";
+    const onlySetup = own.every((p) => p.phase === "setup" || AXES.some(([k]) => k === p.phase));
     // a batch (or ESS stage) starts a new page, after the first
-    const heading = batch
+    const heading = named
+      ? photosTitle(`${groupTitle(content, label).toUpperCase()} ${onlySetup ? "TEST SETUP PHOTOS" : "TEST PHOTOS"}`, stagePages && stagesPrinted > 0)
+      : batch
       ? [...photosTitle(setupOnly ? "TEST SETUP PHOTOS" : "TEST PHOTOS", stagePages && stagesPrinted > 0), ...photosTitle(groupTitle(content, label).toUpperCase())]
       : perTest
         ? photosTitle(`${label.toUpperCase()} PHOTOS`, stagePages && stagesPrinted > 0)

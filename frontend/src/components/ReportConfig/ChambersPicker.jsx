@@ -51,9 +51,50 @@ export const forReport = (chambers) =>
 export const startingChambers = (fromRow = [], lastIssue = []) => {
   const last = lastIssue.map(toChamber);
   const same = (a, b) => (a.chamberId && a.chamberId === b.chamberId) || a.key === b.key;
-  const rows = fromRow.map((c) => last.find((l) => same(l, c)) || toChamber(c));
+  const rows = fromRow.map((c) => {
+    const kept = last.find((l) => same(l, c));
+    // the last issue doesn't say which test each chamber was for: from the job card rows
+    return kept ? { ...kept, forTests: c.forTests || [] } : toChamber(c);
+  });
   const typed = last.filter((l) => l.source === "typed" && !rows.some((r) => same(r, l)));
   return [...rows, ...typed];
+};
+
+// The chambers of the test rows that joined a report saved for fewer rows
+export const withChambersOf = (chambers, fromRow = [], testIds = []) => {
+  const more = fromRow
+    .filter((c) => (c.forTests || []).some((id) => testIds.includes(String(id))))
+    .map(toChamber)
+    .filter((c) => !chambers.some((x) => isPick(x, c)));
+  return more.length ? [...chambers, ...more] : chambers;
+};
+
+// Which test each chamber was for, as the job card rows are now (Table 03's chamber column). A
+// chamber already listed also counts for a test that joined the report later.
+export const withTestsOf = (chambers, fromRow = []) => {
+  const text = (list) => (list || []).join();
+  let changed = false;
+  const next = chambers.map((c) => {
+    const row = fromRow.find((o) => isPick(o, c));
+    if (!row || text(row.forTests) === text(c.forTests)) return c;
+    changed = true;
+    return { ...c, forTests: row.forTests || [] };
+  });
+  return changed ? next : chambers;
+};
+
+// The report's tests were changed or put in another order: chambers only the removed tests used go,
+// those of the added tests come in, in the order of the tests. Chambers added by hand stay, and one
+// taken out by hand stays out.
+export const chambersForTests = (chambers, now = [], before = []) => {
+  const has = (list, c) => list.some((o) => isPick(o, c));
+  const kept = chambers.filter((c) => !has(before, c) || has(now, c));
+  const more = now.filter((c) => !has(before, c) && !has(kept, c)).map(toChamber);
+  const place = (c) => {
+    const at = now.findIndex((o) => isPick(o, c));
+    return at < 0 ? now.length : at;
+  };
+  return withTestsOf([...kept, ...more], now).sort((a, b) => place(a) - place(b));
 };
 
 const isPick = (option, chamber) =>

@@ -46,6 +46,7 @@ import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
 import Inventory2Icon from "@mui/icons-material/Inventory2";
 import FactCheckIcon from "@mui/icons-material/FactCheck";
 import PlaylistAddCheckIcon from "@mui/icons-material/PlaylistAddCheck";
+import PlaylistAddIcon from "@mui/icons-material/PlaylistAdd";
 import EditIcon from "@mui/icons-material/Edit";
 import HistoryIcon from "@mui/icons-material/History";
 import PersonIcon from "@mui/icons-material/Person";
@@ -61,13 +62,15 @@ import JobCardComponent from "./JobCardComponent";
 import DocumentPreviewModal from "../components/DocumentPreviewModal";
 import AuditHistoryDialog from "../components/AuditHistoryDialog";
 import ReportConfigDialogV2 from "../components/ReportConfig/ReportConfigDialogV2";
+import ReportTestsDialog from "../components/ReportConfig/ReportTestsDialog";
 import { GenerateReportDocument } from "../Reports/MainReportDocument";
 import { prepareReportData } from "./TS1ReportDocument";
 import { toast } from "react-toastify";
 import JCChecklistPanel from "./ReportWorkflow/JCChecklistPanel";
 import ReportStageButton from "./ReportWorkflow/ReportStageButton";
 import FinalReleaseBox from "./ReportWorkflow/FinalReleaseBox";
-import { loadReportPhotos } from "./ReportWorkflow/reportPhotos";
+import { listPhotos, loadReportPhotos, updatePhoto } from "./ReportWorkflow/reportPhotos";
+import { batchGroup, batchOfGroup, photosInReport } from "../Reports/reportLayouts";
 import {
   errorText,
   loadJcWorkflow,
@@ -339,102 +342,186 @@ export default function JCPreview({
     };
   };
 
-  // Report number, NABL, chambers, logo... filled in from the job card / last issue
-  // (an ESS report passes its other tests too, for their chambers and test codes)
-  const loadReportPrefill = async (row, otherRows = []) => {
-    setReportPrefill(null);
-    if (!row?.id) return;
-    const others = otherRows.map((r) => r?.id).filter(Boolean);
+  // Report number, NABL, chambers, logo... filled in from the job card / last issue. The report is
+  // kept under `anchor`; `rows` are all its test rows in the order they print (chambers, test codes)
+  const loadReportPrefill = async (anchor, rows = [anchor]) => {
+    if (!anchor?.id) return null;
+    const ids = rows.map((r) => r?.id).filter(Boolean);
+    const others = ids.filter((id) => id !== anchor.id);
     try {
-      const res = await axios.get(
-        `${serverBaseAddress}/api/ts1/report-context/${row.id}`,
-        {
-          params: others.length ? { with: others.join(",") } : {},
-        },
-      );
-      setReportPrefill(res.data);
+      const res = await axios.get(`${serverBaseAddress}/api/ts1/report-context/${anchor.id}`, {
+        params: others.length ? { with: others.join(","), order: ids.join(",") } : {},
+      });
+      return res.data;
     } catch (error) {
       console.error("Error loading report data:", error);
-    }
-  };
-
-  // The builder saves its work under the report's first row. When that work has Table 03 batches of
-  // other rows of this job card (a report of several rows closed before its first draft, then
-  // opened again from one row), those rows belong to the report too: the row indices to open it
-  // with, or null when the saved work is of this row alone.
-  const savedReportRows = async (indices) => {
-    const first = testDetailsRows[Math.min(...indices)];
-    if (!first?.id) return null;
-    try {
-      const res = await axios.get(`${serverBaseAddress}/api/ts1/report-context/${first.id}`);
-      const ids = (res.data?.saved?.data?.content?.rows || []).map((r) => Number(r?.testId)).filter(Boolean);
-      const mine = madeReportOf(first);
-      const extra = [...new Set(ids)]
-        .map((id) => testDetailsRows.findIndex((r) => r.id === id))
-        .filter((i) => i >= 0 && !indices.includes(i))
-        // not a row of another report
-        .filter((i) => {
-          const other = madeReportOf(testDetailsRows[i]);
-          return !other || (mine && other.testDetailId === mine.testDetailId);
-        });
-      return extra.length ? [...indices, ...extra].sort((a, b) => a - b) : null;
-    } catch {
       return null;
     }
   };
 
-  const handleGenerateReport = async (rowIndex) => {
-    const currentTestRow = testDetailsRows[rowIndex];
-    const together = await savedReportRows([rowIndex]);
-    if (together) {
-      toast.info(`The saved report covers test rows ${together.map((i) => i + 1).join(", ")}: opening it as one report.`, { autoClose: 7000 });
-      handleGenerateESSTestReport(together, { checked: true });
-      return;
-    }
+  const rowIndexOf = (id) => testDetailsRows.findIndex((r) => r.id === Number(id));
+  const rowNumbers = (indices) => indices.map((i) => i + 1).join(", ");
 
-    // Prepare comprehensive report data
-    const comprehensiveReportData = {
+  // The job card data of a report of these test rows (indices, in print order)
+  const reportDataOf = (indices, anchor) => {
+    const rows = indices.map((i) => testDetailsRows[i]);
+    return prepareReportData({
       ...jobcardFields(),
-
-      // Table Data
       eutRows: eutRows || [],
       testRows: testRows || [],
       testDetailsRows: testDetailsRows || [],
+      // several rows: an ESS test, batches of a test, or different tests in a single report
+      ...(rows.length > 1 ? { isESSReport: rows.every((r) => r?.testCategory === "ESS"), essTestRows: rows } : {}),
+      // the row the report is kept under (its photos, Word versions, stages), wherever it prints
+      currentTestRow: testDetailsRows[anchor],
+      currentTestRowIndex: anchor,
+    });
+  };
 
-      // Current test row for this specific report
-      currentTestRow: currentTestRow,
-      currentTestRowIndex: rowIndex,
+  // The test rows of a report in print order. The builder's saved work comes first: it can have
+  // tests added, taken out or moved since the last draft (rowsSet), or rows from before the first draft.
+  const rowsOfReport = (known, anchor, prefill) => {
+    const content = prefill?.saved?.data?.content || prefill?.last?.content;
+    const inTable = (content?.rows || []).map((r) => rowIndexOf(r?.testId));
+    const filledFor = (content?.testIds || []).map(rowIndexOf);
+    const mine = madeReportOf(testDetailsRows[anchor]);
+    const free = (i) => {
+      const other = madeReportOf(testDetailsRows[i]);
+      return !other || (mine && other.testDetailId === mine.testDetailId);
     };
+    const all = content?.rowsSet ? [...inTable, ...filledFor] : [...inTable, ...known];
+    const list = [...new Set(all)].filter((i) => i >= 0 && (known.includes(i) || free(i)));
+    return list.includes(anchor) ? list : [anchor, ...list];
+  };
 
-    // Use prepareReportData to format the data and create currentTestEutRows
-    const formattedReportData = prepareReportData(comprehensiveReportData);
+  // The photos and graphs of a report of one test, when more tests join it: they are that test's
+  const givePhotosTo = async (anchorId) => {
+    const own = batchGroup(anchorId);
+    const loose = (await listPhotos(anchorId)).filter((p) => p.phase !== "annex" && batchOfGroup(p.group) == null);
+    await Promise.all(
+      loose.map((p) => {
+        const sample = String(p.group || "").trim();
+        // its sample's name stays readable as the photo's label
+        return updatePhoto(p.id, { group: own, ...(sample && p.phase !== "graph" && !String(p.label || "").trim() ? { label: sample } : {}) });
+      }),
+    );
+  };
 
-    // console.log("📋 Comprehensive Report Data (raw):", comprehensiveReportData);
-    // console.log(
-    //   "✨ Formatted Report Data (with currentTestEutRows):",
-    //   formattedReportData
-    // );
-
-    // Store data and open config dialog (once its prefill is in)
+  /**
+   * Open the report builder.
+   * @param {number[]} indices - the test rows in print order
+   * @param {number} anchor - the row the report is kept under
+   * @param {object} prefill - already loaded for the same rows
+   * @param {object} was - its tests or their order were changed: { indices, prefill } until now
+   */
+  const openBuilder = async (indices, { anchor, prefill = null, was = null }) => {
+    const row = testDetailsRows[anchor];
+    const rows = indices.map((i) => testDetailsRows[i]);
+    const next = prefill || (await loadReportPrefill(row, rows));
+    const data = reportDataOf(indices, anchor);
+    if (was) {
+      const before = reportDataOf(was.indices, anchor);
+      data.rowsChange = {
+        tests: before.reportTests,
+        euts: before.currentTestEutRows,
+        testCode: was.prefill?.suggested?.testCode || "",
+        chambers: was.prefill?.suggested?.chambers || [],
+      };
+      if (was.indices.length === 1 && indices.length > 1 && row?.id) {
+        try {
+          await givePhotosTo(row.id);
+        } catch (error) {
+          console.error("Error moving the photos:", error);
+          toast.warning("The photos already added could not be put under their test. Please move them in the Photos step.", { autoClose: 10000 });
+        }
+      }
+    }
     setLastReportConfig(null);
-    await loadReportPrefill(currentTestRow);
-    setPendingReportData(formattedReportData);
+    setReportPrefill(next);
+    setPendingReportData(data);
     setConfigDialogOpen(true);
   };
 
+  // A report already made, or a test row alone: with the rows and the order it has now
+  const openReportOf = async (known, anchor) => {
+    let prefill = await loadReportPrefill(testDetailsRows[anchor], known.map((i) => testDetailsRows[i]));
+    const indices = rowsOfReport(known, anchor, prefill);
+    if (indices.join() !== known.join()) {
+      const more = indices.filter((i) => !known.includes(i));
+      if (more.length) toast.info(`The saved report covers test rows ${rowNumbers(indices)}: opening it as one report.`, { autoClose: 7000 });
+      prefill = null; // chambers and test codes of all its rows
+    }
+    return openBuilder(indices, { anchor, prefill });
+  };
+
+  const handleGenerateReport = (rowIndex) => openReportOf([rowIndex], rowIndex);
+
   // From a report's panel: open the report dialog for its rows (a new draft)
+  const reportRows = (report) => {
+    const known = (report.testIds?.length ? report.testIds : [report.testDetailId]).map(rowIndexOf).filter((i) => i >= 0);
+    const anchor = rowIndexOf(report.testDetailId);
+    return { known, anchor: anchor >= 0 ? anchor : known[0] };
+  };
   const handleGenerateDraftFor = (report) => {
-    const indices = (report.testIds || [report.testDetailId])
-      .map((id) => testDetailsRows.findIndex((r) => r.id === id))
-      .filter((i) => i >= 0);
-    if (!indices.length) {
+    const { known, anchor } = reportRows(report);
+    if (!known.length) {
       toast.error(
         "The test rows of this report were not found. Reopen the job card.",
       );
       return;
     }
-    if (indices.length > 1) handleGenerateESSTestReport(indices);
-    else handleGenerateReport(indices[0]);
+    openReportOf(known, anchor);
+  };
+
+  // ---- "Tests in this report": add, take out or arrange its tests ----
+  // { indices, anchor, prefill } of a report, or { ticks: true, indices } of the rows ticked for a new one
+  const [testsFor, setTestsFor] = useState(null);
+  const arrangeReport = async (report) => {
+    const { known, anchor } = reportRows(report);
+    if (!known.length) return;
+    let prefill = await loadReportPrefill(testDetailsRows[anchor], known.map((i) => testDetailsRows[i]));
+    const indices = rowsOfReport(known, anchor, prefill);
+    if (indices.join() !== known.join()) prefill = await loadReportPrefill(testDetailsRows[anchor], indices.map((i) => testDetailsRows[i]));
+    setTestsFor({ indices, anchor, prefill });
+  };
+  // from the open builder; tableIds: the test rows of Table 03, in the order it has now
+  const arrangeOpenReport = (tableIds = []) => {
+    const own = (pendingReportData?.reportTests || []).map((t) => rowIndexOf(t.id));
+    const indices = [...new Set([...tableIds.map(rowIndexOf).filter((i) => own.includes(i)), ...own])].filter((i) => i >= 0);
+    setTestsFor({ indices, anchor: rowIndexOf(pendingReportData?.currentTestRow?.id), prefill: reportPrefill });
+  };
+  const applyTests = async (order) => {
+    const { ticks, indices, anchor, prefill } = testsFor;
+    setTestsFor(null);
+    if (ticks) {
+      setSelectedESSTests(order);
+      return;
+    }
+    setConfigDialogOpen(false); // it opens again with the other tests (its work is saved)
+    await openBuilder(order, { anchor, was: { indices, prefill } });
+  };
+  const testsDialogRows = () =>
+    (testDetailsRows || [])
+      .map((row, index) => {
+        const other = madeReportOf(row);
+        const mine = !testsFor?.ticks && other && other.testDetailId === testDetailsRows[testsFor?.anchor]?.id;
+        const blocked = !row.id
+          ? "Save the job card first"
+          : row.endDate === null || Number(row.duration) === 0
+            ? "The test is not finished"
+            : noReportOf(row).noReport
+              ? "No report (R&D)"
+              : other && !mine
+                ? `In report ${other.reportNumber || "of another test"}`
+                : "";
+        return { index, name: row.testName || "Test", details: [row.testChamber, row.eutSerialNo && `S/N ${row.eutSerialNo}`].filter(Boolean).join(" · "), blocked };
+      });
+  const testsWarning = () => {
+    const stage = testsFor && !testsFor.ticks ? madeReportOf(testDetailsRows[testsFor.anchor])?.stage : "";
+    if (stage === "in_review") return "This report is being reviewed. Generate the draft again, and tell the reviewer that its tests changed.";
+    if (["reviewed", "draft_sent", "accepted"].includes(stage))
+      return "This report was already reviewed. With other tests in it, it goes back to Prepared when the draft is generated, and is reviewed again.";
+    return "";
   };
 
   // From the Reports board: the report window opens once the job card and its reports are loaded
@@ -455,6 +542,14 @@ export default function JCPreview({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openReportFor, jobcard, workflow, testDetailsRows]);
 
+  // The report's tests in the order of Table 03 (it can be changed in the builder)
+  const inTableOrder = (data, content) => {
+    const ids = (content?.rows || []).map((r) => String(r?.testId));
+    const place = (t) => (ids.includes(String(t.id)) ? ids.indexOf(String(t.id)) : ids.length);
+    const sorted = (list) => [...(list || [])].sort((a, b) => place(a) - place(b));
+    return { ...data, reportTests: sorted(data.reportTests), reportTestRows: sorted(data.reportTestRows) };
+  };
+
   // The draft from the builder's config: company logo (Report images), the report's photos
   // (kept on the server) and the job card data. Used by "Generate the draft" and the live preview.
   const buildDraft = async (reportConfig) => {
@@ -463,10 +558,10 @@ export default function JCPreview({
       loadReportAssets({ date: reportConfig.originalReportIssueDateISO }),
       testDetailId ? loadReportPhotos(testDetailId) : Promise.resolve([]),
     ]);
-    return GenerateReportDocument(pendingReportData, {
+    return GenerateReportDocument(inTableOrder(pendingReportData, reportConfig.content), {
       ...reportConfig,
       assets,
-      photos,
+      photos: photosInReport(reportConfig.content, photos),
       issue: { kind: "draft" },
     });
   };
@@ -523,14 +618,14 @@ export default function JCPreview({
               content: reportConfig.content,
               // the same draft version updated, unless a new version was asked for
               replace: !reportConfig.newVersion,
-              // an ESS report covers several test rows
-              testIds: (pendingReportData.reportTests || [])
+              // every test row it covers, in the order they print
+              testIds: inTableOrder(pendingReportData, reportConfig.content).reportTests
                 .map((t) => t.id)
                 .filter(Boolean),
               testName: (() => {
-                const tests = pendingReportData.reportTests || [];
+                const tests = inTableOrder(pendingReportData, reportConfig.content).reportTests;
                 const names = [...new Set(tests.map((t) => t.testName).filter(Boolean))].join(", ");
-                if (pendingReportData.isESSTest) return `ESS: ${tests.map((t) => t.testName).join(", ")}`.slice(0, 1000);
+                if (tests.length && tests.every((t) => t.testCategory === "ESS")) return `ESS: ${tests.map((t) => t.testName).join(", ")}`.slice(0, 1000);
                 // batches of a test in one report
                 if (tests.length > 1) return `${names} (${tests.length} test rows)`.slice(0, 1000);
                 return pendingReportData.currentTestRow?.testName || "";
@@ -692,54 +787,28 @@ export default function JCPreview({
     }
   };
 
-  //Handle ESS Test Report Generation:
-  const handleGenerateESSTestReport = async (indices = null, { checked = false } = {}) => {
-    let chosen = Array.isArray(indices) ? indices : selectedESSTests;
-    // Validation: At least one ESS test must be selected
-    if (chosen.length === 0) {
+  // One report of the ticked rows, in the order they were ticked. It is kept under the first of
+  // them in the job card; work already saved there for more rows keeps those too.
+  const handleGenerateESSTestReport = async () => {
+    const chosen = selectedESSTests;
+    if (!chosen.length) {
       toast.warning("Tick the tests to put in one report first.");
       return;
     }
-    // rows whose batches are already in the saved report (see savedReportRows)
-    if (!checked) {
-      const together = await savedReportRows(chosen);
-      if (together) {
-        toast.info(`The saved report also has test row${together.length - chosen.length > 1 ? "s" : ""} ${together.filter((i) => !chosen.includes(i)).map((i) => i + 1).join(", ")}: added to this report.`, { autoClose: 7000 });
-        chosen = together;
-      }
+    const anchor = Math.min(...chosen);
+    const rowsAt = (list) => list.map((i) => testDetailsRows[i]);
+    const prefill = await loadReportPrefill(testDetailsRows[anchor], rowsAt(chosen));
+    const saved = prefill?.saved?.data?.content || prefill?.last?.content;
+    if (!saved?.rows?.length) {
+      await openBuilder(chosen, { anchor, prefill });
+      return;
     }
-
-    // Get all selected rows data (sorted by index to maintain order)
-    const essTestRows = [...chosen]
-      .sort((a, b) => a - b)
-      .map((index) => testDetailsRows[index]);
-
-    // One report for several test rows: an ESS test, or batches of a test the customer
-    // wants in a single report (any test)
-    const allEss = essTestRows.every((r) => r?.testCategory === "ESS");
-    const comprehensiveReportData = {
-      ...jobcardFields(),
-
-      // Table Data
-      eutRows: eutRows || [],
-      testRows: testRows || [],
-      testDetailsRows: testDetailsRows || [],
-
-      // the rows of this report
-      isESSReport: allEss,
-      essTestRows: essTestRows, // Array of all selected ESS tests
-      currentTestRow: essTestRows[0], // Primary test for header info
-      currentTestRowIndex: [...chosen].sort((a, b) => a - b)[0],
-    };
-
-    // Use prepareReportData to format the data
-    const formattedReportData = prepareReportData(comprehensiveReportData);
-
-    // Store data and open config dialog
-    setLastReportConfig(null);
-    await loadReportPrefill(essTestRows[0], essTestRows.slice(1));
-    setPendingReportData(formattedReportData);
-    setConfigDialogOpen(true);
+    const before = rowsOfReport([anchor], anchor, prefill);
+    const extra = before.filter((i) => !chosen.includes(i));
+    if (extra.length) toast.info(`The saved report also has test row${extra.length > 1 ? "s" : ""} ${rowNumbers(extra)}: added to this report.`, { autoClose: 7000 });
+    const indices = [...chosen, ...extra];
+    if (indices.join() === before.join()) await openBuilder(indices, { anchor });
+    else await openBuilder(indices, { anchor, was: { indices: before, prefill: await loadReportPrefill(testDetailsRows[anchor], rowsAt(before)) } });
   };
 
   // ---- The Report column ----
@@ -757,8 +826,12 @@ export default function JCPreview({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workflow]);
 
+  // "Tests in this report" in the builder: not for an issued final, nor a job card with one test
+  const openedRow = pendingReportData?.currentTestRow;
+  const canArrange = !!openedRow?.id && (testDetailsRows || []).length > 1 && madeReportOf(openedRow)?.stage !== "final_issued";
+
   const combineBar = () => {
-    const ticked = [...selectedESSTests].sort((x, y) => x - y);
+    const ticked = selectedESSTests; // in the order they were ticked
     if (!ticked.length) return null;
     const allEss = ticked.every((i) => testDetailsRows[i]?.testCategory === "ESS");
     const rowsText = ticked.map((i) => i + 1).join(", ");
@@ -772,6 +845,11 @@ export default function JCPreview({
             <Button size="small" color="inherit" onClick={() => setSelectedESSTests([])}>
               Clear
             </Button>
+            {ticked.length > 1 && (
+              <Button size="small" color="inherit" onClick={() => setTestsFor({ ticks: true, indices: ticked, anchor: null })} sx={{ whiteSpace: "nowrap" }}>
+                Change order
+              </Button>
+            )}
             <Button size="small" variant="contained" disabled={ticked.length < 2} onClick={() => handleGenerateESSTestReport()} sx={{ whiteSpace: "nowrap" }}>
               {allEss ? "Make the ESS report" : "Make one report"} ({ticked.length})
             </Button>
@@ -779,8 +857,8 @@ export default function JCPreview({
         }
       >
         {ticked.length < 2
-          ? `Row ${rowsText} ticked. Tick the other rows (batches) that go in the same report.`
-          : `One report for test rows ${rowsText}.`}
+          ? `Row ${rowsText} ticked. Tick the other rows (batches, or other tests) that go in the same report.`
+          : `One report. The tests print in the order you ticked them: rows ${rowsText}.`}
       </Alert>
     );
   };
@@ -821,6 +899,13 @@ export default function JCPreview({
             </Tooltip>
             {rowsOfReport.length > 1 && (
               <Chip size="small" variant="outlined" color="primary" label={`One report · rows ${rowsOfReport.join(", ")}`} />
+            )}
+            {report.stage !== "final_issued" && testDetailsRows.length > 1 && (
+              <Tooltip title="Add another test of this job card to this report, take one out, or change their order">
+                <Button size="small" startIcon={<PlaylistAddIcon fontSize="small" />} sx={{ fontSize: 11, whiteSpace: "nowrap" }} onClick={() => arrangeReport(report)}>
+                  Add / arrange tests
+                </Button>
+              </Tooltip>
             )}
           </>
         ) : (
@@ -1282,14 +1367,30 @@ export default function JCPreview({
         eutRows={pendingReportData?.currentTestEutRows || []}
         allEutRows={pendingReportData?.eutRows || []}
         eutMatch={pendingReportData?.eutMatch || "serial"}
+        eutNotFound={pendingReportData?.eutNotFound || []}
         testDetailId={pendingReportData?.currentTestRow?.id || null}
         reportData={pendingReportData}
+        onChangeTests={canArrange ? arrangeOpenReport : null}
         onPreview={
           pendingReportData
             ? (cfg) => buildDraft(cfg).then((r) => r.blob)
             : null
         }
       />
+
+      {testsFor && (
+        <ReportTestsDialog
+          open
+          title={testsFor.ticks ? "Tests for the new report" : "Tests in this report"}
+          tests={testsDialogRows()}
+          current={testsFor.indices}
+          locked={testsFor.ticks ? null : testsFor.anchor}
+          warning={testsWarning()}
+          applyText={testsFor.ticks ? "Use this order" : "Use these tests"}
+          onApply={applyTests}
+          onClose={() => setTestsFor(null)}
+        />
+      )}
 
       {/* Document Preview Modal */}
       <DocumentPreviewModal

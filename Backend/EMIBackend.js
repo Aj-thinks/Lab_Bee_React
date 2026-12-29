@@ -129,6 +129,8 @@ function migrateEmiCalibrationCertificateColumns() {
 function emiJobcardsAPIs(app, io, labbeeUsers) {
   // Ensure the calibration certificate columns exist on startup
   migrateEmiCalibrationCertificateColumns();
+  // Run hours and utilisation of the TS2 chambers
+  require("./emiMachinesAPI").emiMachinesAPIs(app);
   // and the slot booking <-> job card columns (tried again on use if the tables are not made yet)
   setTimeout(() => ensureSlotLinkColumns().catch(() => {}), 3000);
 

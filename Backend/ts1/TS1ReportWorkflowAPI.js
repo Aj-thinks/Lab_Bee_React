@@ -858,9 +858,9 @@ async function noteDraftFor(
     replace = false,
   },
 ) {
-  const ids = [
-    ...new Set([testDetailId, ...(testIds || [])].map(Number).filter(Boolean)),
-  ];
+  // the test rows in the order they print (testDetailId only says which row the report is kept under)
+  const given = [...new Set((testIds || []).map(Number).filter(Boolean))];
+  const ids = given.includes(Number(testDetailId)) ? given : [Number(testDetailId), ...given];
   let w = await workflowRow(testDetailId);
   if (!w) {
     const res = await query(
@@ -887,7 +887,15 @@ async function noteDraftFor(
     );
     return { stage: "prepared", workflowId: res.insertId };
   }
-  const back = ["returned", "changes_requested", "withdrawn"].includes(w.stage);
+  // Tests added to the report, or taken out ("Tests in this report"): what was reviewed or seen by
+  // the customer is no longer the report, so it is reviewed again
+  const had = testIdsOf(w);
+  const addedIds = testIds?.length ? ids.filter((id) => !had.includes(id)) : [];
+  const removedIds = testIds?.length ? had.filter((id) => !ids.includes(id)) : [];
+  const otherTests = addedIds.length + removedIds.length > 0;
+  const back =
+    ["returned", "changes_requested", "withdrawn"].includes(w.stage) ||
+    (otherTests && ["reviewed", "draft_sent", "accepted"].includes(w.stage));
   const stage = back ? "prepared" : w.stage;
   await query(
     `UPDATE ts1_report_workflow SET test_ids = ?, test_name = ?, stage = ?, stage_since = IF(stage = ?, stage_since, NOW()),
@@ -913,7 +921,64 @@ async function noteDraftFor(
     replace ? `Draft version ${v} updated` : label ? `${label} (version ${v})` : `Draft version ${v}`,
     me,
   );
+  if (otherTests) {
+    const names = new Map(
+      (await query("SELECT id, testName FROM tests_details WHERE id IN (?)", [[...addedIds, ...removedIds]])).map((t) => [t.id, t.testName || "Test"]),
+    );
+    const list = (some) => some.map((id) => names.get(id) || "Test").join(", ");
+    await logEvent(
+      w,
+      "tests_changed",
+      w.stage,
+      stage,
+      [addedIds.length && `Added: ${list(addedIds)}`, removedIds.length && `Taken out: ${list(removedIds)}`].filter(Boolean).join(". ").slice(0, 2000),
+      me,
+    );
+    await freeTests(w, removedIds, me);
+  }
   return { stage, workflowId: w.id };
+}
+
+// Test rows taken out of a report: the report number and draft status it wrote on them go, so they
+// can be reported again
+async function freeTests(w, ids, me) {
+  if (!ids.length) return;
+  const number = String(w.report_number || "").trim();
+  for (const r of await query("SELECT id, reportNumber, reportStatus FROM tests_details WHERE id IN (?)", [ids])) {
+    const sets = [];
+    if (number && String(r.reportNumber || "").trim() === number) sets.push(["reportNumber", r.reportNumber]);
+    if (r.reportStatus && !/^final/i.test(r.reportStatus)) sets.push(["reportStatus", r.reportStatus]);
+    for (const [field, old] of sets) {
+      await query(`UPDATE tests_details SET ${field} = NULL WHERE id = ?`, [r.id]);
+      await query(
+        `INSERT INTO ts1_job_card_audit_trail (table_name, record_id, jc_number, field_name, action_type, old_value, new_value, changed_by, user_role, user_department)
+         VALUES ('tests_details', ?, ?, ?, 'UPDATE', ?, NULL, ?, ?, ?)`,
+        [r.id, w.jc_number, field, old, me.name, me.access.role, me.access.department],
+      );
+    }
+  }
+}
+
+/**
+ * May the report kept under testDetailId cover these test rows? Throws 409 when one of them is in
+ * another report, or when the rows of an issued final would change. Returns the rows it has now.
+ */
+async function checkReportTests(testDetailId, testIds = []) {
+  const ids = [...new Set([testDetailId, ...testIds].map(Number).filter(Boolean))];
+  const mine = await workflowRow(testDetailId);
+  const sameJc = await query(
+    "SELECT * FROM ts1_report_workflow WHERE jc_number = (SELECT jc_number FROM tests_details WHERE id = ?)",
+    [testDetailId],
+  );
+  for (const w of sameJc) {
+    if (w.id === mine?.id || ![w.test_detail_id, ...testIdsOf(w)].some((id) => ids.includes(id))) continue;
+    throw fail(409, `${w.test_name || "One of these tests"} is already in report ${w.report_number || "(no number yet)"}. Take it out of that report first.`);
+  }
+  const had = mine ? testIdsOf(mine) : [];
+  if (mine?.stage !== "final_issued") return had;
+  if (ids.some((id) => !had.includes(id)) || had.some((id) => !ids.includes(id)))
+    throw fail(409, "The final of this report is issued, so its tests can't be changed. Amend the report first.");
+  return had;
 }
 
 /**
@@ -3254,6 +3319,8 @@ async function recordReopen(req, jcNumber) {
 
 // ---- Reports screen: every report, whose turn, due dates ---------------------------------------
 
+const OPEN_TEST_DAYS = 1500;
+
 async function collect(me, { jcNumbers = null, days = 90 } = {}) {
   const since = dayjs().subtract(days, "day").format("YYYY-MM-DD");
   const { due } = await getSettings();
@@ -3282,6 +3349,7 @@ async function collect(me, { jcNumbers = null, days = 90 } = {}) {
      WHERE t.endDate IS NOT NULL AND t.id NOT IN (SELECT test_detail_id FROM ts1_test_no_report)
        AND (j.jc_status IS NULL OR j.jc_status NOT IN ('Closed', 'Close'))
        AND (t.reportStatus IS NULL OR t.reportStatus NOT LIKE 'Final%')
+       AND (j.jc_category = 'TS1' OR j.jc_category IS NULL OR j.jc_category = '')
        AND ${jcNumbers ? "t.jc_number IN (?)" : "t.endDate >= ?"}
      ORDER BY t.endDate`,
     [
@@ -3289,7 +3357,8 @@ async function collect(me, { jcNumbers = null, days = 90 } = {}) {
         ? jcNumbers.length
           ? jcNumbers
           : [""]
-        : dayjs().subtract(Math.max(days, 180), "day").format("YYYY-MM-DD"),
+        : // tests without a report, however old: every page counts the same ones
+          dayjs().subtract(Math.max(days, OPEN_TEST_DAYS), "day").format("YYYY-MM-DD"),
     ],
   );
   const out = ended
@@ -3318,6 +3387,7 @@ async function collect(me, { jcNumbers = null, days = 90 } = {}) {
       testName: w.test_name,
       stage: w.stage,
       stageSince: w.stage_since,
+      startedAt: w.created_at, // the first draft
       ...timing(w.stage, w.stage_since, due),
       waitsOn: waits,
       waitingOnMe: isMine(me, waits),
@@ -3361,7 +3431,7 @@ async function board(req) {
 
 async function myCount(req) {
   const me = await whoIs(req);
-  const list = (await collect(me, { days: 365 })).filter(
+  const list = (await collect(me, { days: 3650 })).filter(
     (r) => r.waitingOnMe && r.stage !== "final_issued",
   );
   return { count: list.length, overdue: list.filter((r) => r.overdue).length };
@@ -4038,6 +4108,7 @@ module.exports = {
   ensureWorkflowTables,
   noteDraft,
   requireDraftNumbers,
+  checkReportTests,
   updatableDraft,
   amendmentForBuilder,
   amendedNumber,

@@ -1,4 +1,7 @@
 import dayjs from "dayjs";
+import { unitsOfTests } from "../Reports/eutSerials";
+import { isEssReport } from "../Reports/reportLayouts";
+import { profileFor } from "../Reports/testProfiles";
 
 /**
  * Format date values for display in the report
@@ -130,8 +133,19 @@ export const prepareReportData = (comprehensiveData) => {
     .map(eutOf);
   // No serial number matched (e.g. "As attached" or left blank): all the job card's EUTs, so the
   // report is never without them; the report builder says so, and they can be removed there
-  const currentTestEutRows = matchedEutRows.length ? matchedEutRows : formattedEutRows;
-  const eutMatch = matchedEutRows.length ? "serial" : formattedEutRows.length ? "all" : "none";
+  // Several test rows (batches, ESS, different tests): the units of each row in turn, so that every
+  // batch has its own line even when the job card has one line for all of them (see eutSerials)
+  const ofTests =
+    reportTests.length > 1 ? unitsOfTests(formattedEutRows, reportTests.map((t) => t.eutSerialNo)) : { rows: [], notFound: [] };
+  // no batch found, all with the same serial number text: nothing to tell the batches by
+  const perTest = ofTests.matched || (ofTests.rows.length > 1 && !!formattedEutRows.length);
+  const currentTestEutRows = perTest
+    ? ofTests.rows.map((u, i) => ({ ...u, slNo: i + 1 }))
+    : matchedEutRows.length
+      ? matchedEutRows
+      : formattedEutRows;
+  const eutNotFound = perTest ? ofTests.notFound : []; // serial numbers of the tests that the job card's EUTs don't have
+  const eutMatch = perTest ? (eutNotFound.length ? "part" : "serial") : matchedEutRows.length ? "serial" : formattedEutRows.length ? "all" : "none";
 
   // Format Test rows for table loop
   const formattedTestRows = (comprehensiveData.testRows || [])
@@ -144,24 +158,10 @@ export const prepareReportData = (comprehensiveData) => {
       testProfile: row.testProfile || "",
     }));
 
-  // A test's profile comes from the job card's Test details (step 1: test, standard, profile):
-  // the row with the same standard, else the same test name, else the only row there is
-  const normText = (v) => String(v || "").toLowerCase().replace(/\s+/g, " ").trim();
-  const profileRows = formattedTestRows.filter((r) => String(r.testProfile).trim());
-  const profileOf = (t = {}) => {
-    if (t.testProfile) return t.testProfile;
-    const std = normText(t.standard);
-    const name = normText(t.testName);
-    const hit =
-      (std && profileRows.find((r) => normText(r.testStandard) === std)) ||
-      (name &&
-        profileRows.find((r) => {
-          const x = normText(r.test);
-          return x && (x === name || x.includes(name) || name.includes(x));
-        })) ||
-      (formattedTestRows.length === 1 ? profileRows[0] : null);
-    return hit ? hit.testProfile : "";
-  };
+  // A test's profile comes from the job card's Test details (step 1: test, standard, profile),
+  // matched by the test's name (see testProfiles)
+  const performed = (comprehensiveData.testDetailsRows || []).filter((row) => !row.temporary);
+  const profileOf = (t = {}) => profileFor(t, formattedTestRows, performed);
 
   // Format Test Details rows for table loop
   const formattedTestDetailsRows = (comprehensiveData.testDetailsRows || [])
@@ -263,7 +263,10 @@ export const prepareReportData = (comprehensiveData) => {
 
     // Filtered EUT rows for current test only
     currentTestEutRows: currentTestEutRows, // Only EUTs used in this specific test
-    eutMatch, // "serial": matched by the test's EUT serial no.; "all": none matched, all EUTs; "none"
+    // "serial": matched by the test's EUT serial no.; "part": some of the rows' serial numbers
+    // aren't in the job card (eutNotFound); "all": none matched, all EUTs; "none"
+    eutMatch,
+    eutNotFound,
 
     // Test start / end of a report of several test rows, the rows in the order they started:
     // ESS from the first vibration run's (RV1) start to the last vibration run's (RV2) end,
@@ -280,13 +283,15 @@ export const prepareReportData = (comprehensiveData) => {
         .sort((a, b) => (a.at && b.at ? a.at.valueOf() - b.at.valueOf() || a.i - b.i : a.at ? -1 : b.at ? 1 : a.i - b.i))
         .map((x) => x.t);
       const vibration = byStart.filter((t) => /vib/i.test(t.testName || ""));
-      const ess = comprehensiveData.isESSReport && vibration.length >= 2;
+      const ess = comprehensiveData.isESSReport && isEssReport(reportTests);
       const runs = ess ? vibration : byStart;
       let from = ok(runs[0]?.startDate) || earliest;
       let to = ok(runs[runs.length - 1]?.endDate) || latest;
       if (from && to && to.isBefore(from)) [from, to] = [earliest, latest];
       return { report_startDate: from ? formatDate(from) : "", report_endDate: to ? formatDate(to) : "" };
     })(),
+
+    report_standard: [...new Set(reportTests.map((t) => String(t.standard || "").trim()).filter(Boolean))].join(", "),
 
     // Tests listed in the report's test table (one for a single test, all for ESS)
     reportTests: reportTests.map((t) => ({

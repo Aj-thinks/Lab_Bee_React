@@ -51,7 +51,11 @@ function contentOf(c) {
   if (!c || typeof c !== "object" || !Array.isArray(c.rows)) return null;
   return JSON.stringify({
     family: clip(c.family, 20),
+    testIds: Array.isArray(c.testIds) ? c.testIds.slice(0, 100).map((x) => parseInt(x)).filter(Boolean) : undefined, // the test rows it was filled for
+    // tests taken out of the report again: their photos are kept but not printed
+    leftOut: Array.isArray(c.leftOut) ? c.leftOut.slice(0, 100).map((x) => parseInt(x)).filter(Boolean) : undefined,
     title: clip(c.title, 300),
+    profileMatch: parseInt(c.profileMatch) || undefined, // how its test profiles were filled in (frontend testProfiles.js)
     notes: clip(c.notes, 3000),
     table3: c.table3 && typeof c.table3 === "object"
       ? { title: clip(c.table3.title, 300), headers: clip(c.table3.headers, 500), rows: clip(c.table3.rows, 5000) }
@@ -96,6 +100,7 @@ function contentOf(c) {
       testId: parseInt(r?.testId) || null,
       eutSerial: clip(r?.eutSerial, 500),
       test: clip(r?.test, 300),
+      kind: r?.kind ? clip(r.kind, 20) : undefined,
       profile: clip(r?.profile, 1500),
       medium: clip(r?.medium, 200),
       duration: clip(r?.duration, 100),
@@ -387,7 +392,11 @@ function ts1ReportAPIs(app) {
     const others = withIds.length
       ? await query("SELECT * FROM tests_details WHERE id IN (?) AND jc_number = ?", [withIds, row.jc_number])
       : [];
-    const reportRows = [row, ...withIds.map((wid) => others.find((o) => o.id === wid)).filter(Boolean)];
+    const together = [row, ...withIds.map((wid) => others.find((o) => o.id === wid)).filter(Boolean)];
+    // ?order=<all the ids>: the order they print in, when it isn't "this row first"
+    const order = String(req.query.order || "").split(",").map((x) => parseInt(x)).filter(Boolean);
+    const place = (r) => (order.includes(r.id) ? order.indexOf(r.id) : order.length);
+    const reportRows = [...together].sort((a, b) => place(a) - place(b));
     const chamberData = await chambersFor(reportRows);
     const types = await ts1TestTypes();
     const codes = [...new Set(reportRows.map((r) => codeFor(r, types)).filter(Boolean))];
@@ -506,9 +515,12 @@ function ts1ReportAPIs(app) {
     // A draft without its report number (or a NABL one without its ULR) is not recorded
     await require("./TS1ReportWorkflowAPI").requireDraftNumbers(id, { reportNumber, reportType, ulrNumber: b.ulrNumber, strict: true });
 
+    // a test row is in one report only, and an issued report keeps its rows
+    const hadRows = await require("./TS1ReportWorkflowAPI").checkReportTests(id, Array.isArray(b.testIds) ? b.testIds : []);
+
     // The same report number on another test is almost always a typing slip (the report's own
     // test rows share it)
-    const ownRows = [...new Set([id, ...(Array.isArray(b.testIds) ? b.testIds.map(Number).filter(Boolean) : [])])];
+    const ownRows = [...new Set([id, ...hadRows, ...(Array.isArray(b.testIds) ? b.testIds.map(Number).filter(Boolean) : [])])];
     const clash = reportNumber
       ? await query(
           `SELECT jc_number, testName FROM tests_details WHERE reportNumber = ? AND id NOT IN (?)

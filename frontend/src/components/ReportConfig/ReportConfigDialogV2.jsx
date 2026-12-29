@@ -38,7 +38,7 @@ import advancedFormat from "dayjs/plugin/advancedFormat";
 
 import { serverBaseAddress } from "../../Pages/APIPage";
 import ImageUploadSection from "./ImageUploadSection";
-import ChambersPicker, { toChamber, forReport, startingChambers } from "./ChambersPicker";
+import ChambersPicker, { toChamber, forReport, startingChambers, withChambersOf, withTestsOf, chambersForTests } from "./ChambersPicker";
 import ReportContentStep from "./ReportContentStep";
 import LivePreview from "./LivePreview";
 import SectionCard from "./SectionCard";
@@ -47,10 +47,12 @@ import GraphManager from "../../JC/ReportWorkflow/GraphManager";
 import AnnexManager from "../../JC/ReportWorkflow/AnnexManager";
 import DataTablesEditor from "./DataTablesEditor";
 import HelpOutlineIcon from "@mui/icons-material/HelpOutline";
+import PlaylistAddIcon from "@mui/icons-material/PlaylistAdd";
 import { HelpSections } from "../help/HelpButton";
 import { REPORT_HELP } from "../help/reportHelp";
 import { PHASES, listPhotos } from "../../JC/ReportWorkflow/reportPhotos";
-import { customTablesOf, defaultContent, eutRowsOf, isReportPhoto, photoModeOf, withFamily } from "../../Reports/reportLayouts";
+import { arrangeTests, customTablesOf, defaultContent, eutRowsOf, fitToTests, isReportPhoto, photoModeOf, photosInReport, withFamily } from "../../Reports/reportLayouts";
+import { correctProfiles } from "../../Reports/testProfiles";
 import { DEFAULT_PRESSURE } from "../../Reports/GeneralInfoTable";
 
 dayjs.extend(advancedFormat);
@@ -221,9 +223,13 @@ const ReportConfigDialogV2 = ({
   eutRows = [], // the report's EUTs (Table 02)
   allEutRows = [], // every EUT of the job card (to pick from in Table 02)
   eutMatch = "serial", // "all": the test's EUT serial no. matched none, so these are all the job card's EUTs
+  eutNotFound = [], // eutMatch "part": the tests' serial numbers that the job card's EUTs don't have
   testDetailId = null, // the report's (first) test row: its work, photos and graphs are kept under it
   onPreview = null, // (config) => Promise<Blob>: the draft for the live preview
-  reportData = null, // the job card data of the report (for the test data tables in Graphs)
+  // the job card data of the report (for the test data tables in Graphs). Its rowsChange: the tests
+  // were just changed or put in order, { tests, euts, testCode, chambers } are what they were
+  reportData = null,
+  onChangeTests = null, // opens "Tests in this report"; the work is saved first
 }) => {
   const [activeStep, setActiveStep] = useState(0);
   const [testCode, setTestCode] = useState("");
@@ -256,7 +262,48 @@ const ReportConfigDialogV2 = ({
     if (amendment.originalIssueDate) setOriginalReportIssueDate(dayjs(amendment.originalIssueDate));
   };
 
+  // Work saved for fewer rows than the report has now (or before each batch had its own EUT row)
+  // gets what is missing (also the test codes and chambers of the rows that joined); says so
+  const fitted = (start) => {
+    const sug = prefill?.suggested || {};
+    // profiles of another test filled in by an older version are put right
+    const { content: saved, changed: profiles } = correctProfiles(start, reportTests, reportData?.testRows || []);
+    if (profiles) {
+      toRepair.current = true;
+      toast.info(`Table 03: ${profiles} test profile${profiles > 1 ? "s" : ""} put right from the job card. Please check ${profiles > 1 ? "them" : "it"}.`, { autoClose: 10000 });
+    }
+    const change = reportData?.rowsChange;
+    if (change) {
+      toRepair.current = true;
+      const { content: next, added, removed, eutsKept } = arrangeTests(saved, reportTests, testCategory, eutRows, change);
+      // a code typed by hand stays as it is
+      setTestCode((code) => (!code || code === change.testCode ? sug.testCode || code : code));
+      setChambers((list) => chambersForTests(list, sug.chambers, change.chambers));
+      const done = [added.length && `${added.length} test${added.length > 1 ? "s" : ""} added`, removed.length && `${removed.length} test${removed.length > 1 ? "s" : ""} taken out`].filter(Boolean);
+      if (done.length)
+        toast.info(
+          `${done.join(", ")}. Please check Table 03, the test code and the chambers.${eutsKept ? " Table 02 was changed by hand, so check its EUT rows too." : ""} Then generate the draft.`,
+          { autoClose: 10000 }
+        );
+      // rowsSet: its list of tests was chosen, so a test taken out doesn't come back
+      return { ...next, rowsSet: true };
+    }
+    setChambers((list) => withTestsOf(list, sug.chambers));
+    const { content: next, changed, added } = fitToTests(saved, reportTests, testCategory, eutRows, allEutRows);
+    if (added.length) {
+      toRepair.current = true;
+      const parts = (code) => String(code || "").split("/").map((s) => s.trim()).filter(Boolean);
+      const all = parts(sug.testCode);
+      // a code typed by hand stays as it is
+      setTestCode((code) => (all.length && parts(code).every((c) => all.includes(c)) ? sug.testCode : code));
+      setChambers((list) => withChambersOf(list, sug.chambers, added));
+    }
+    if (changed.length) toast.info(`This report covers ${reportTests.length} test rows. ${changed.join(". ")}. Please check them, the test codes and the chambers.`, { autoClose: 10000 });
+    return next;
+  };
+
   // ---- starting point ----
+  const toRepair = useRef(false); // the work was changed while opening it: save it
   const startFresh = (useLast) => {
     const last = useLast ? prefill?.last : null;
     const sug = prefill?.suggested || {};
@@ -268,7 +315,7 @@ const ReportConfigDialogV2 = ({
     setChambers(startingChambers(sug.chambers || [], last?.chambers || []));
     const lastContent = last?.content;
     const start = lastContent?.rows?.length ? withFamily(lastContent, lastContent.family) : defaultContent(reportTests, testCategory, eutRows);
-    setContent({ ...start, euts: start.euts?.length ? start.euts : eutRowsOf(eutRows) });
+    setContent(fitted({ ...start, euts: start.euts?.length ? start.euts : eutRowsOf(eutRows) }));
     setLogo(sug.companyLogo ? { on: true, source: "customer", data: sug.companyLogo } : { on: true, source: null, data: null });
     setRestored(null);
     setActiveStep(0);
@@ -284,7 +331,7 @@ const ReportConfigDialogV2 = ({
       setReady(false);
       return;
     }
-    saveStatus.current.baseline = null;
+    toRepair.current = false;
     setSaveState({ status: "idle" });
     setNewVersion(false);
     if (initialConfig) {
@@ -309,7 +356,7 @@ const ReportConfigDialogV2 = ({
       setChambers((d.chambers || []).map(toChamber));
       const saved = d.content || defaultContent(reportTests, testCategory, eutRows);
       // a draft saved without EUT rows gets the job card's
-      setContent(saved.euts?.length ? saved : { ...saved, euts: eutRowsOf(eutRows) });
+      setContent(fitted(saved.euts?.length ? saved : { ...saved, euts: eutRowsOf(eutRows) }));
       setLogo(
         d.logo?.source === "upload" && d.logo.data
           ? d.logo
@@ -321,6 +368,7 @@ const ReportConfigDialogV2 = ({
       startFresh(true);
     }
     applyAmendment();
+    saveStatus.current.baseline = toRepair.current ? "" : null;
     setReady(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, initialConfig, prefill]);
@@ -377,11 +425,16 @@ const ReportConfigDialogV2 = ({
     else toast.error("Could not save. Please try again.");
   };
 
+  const changeTests = async () => {
+    if (await saveNow()) onChangeTests((content?.rows || []).map((r) => r.testId));
+    else toast.error("Your changes could not be saved, so the tests can't be changed now. Please try again.");
+  };
+
   const startOver = async () => {
     if (!window.confirm("Forget what was typed for this report and start again from the job card? Photos and graphs stay.")) return;
     try {
       if (testDetailId) await axios.delete(`${serverBaseAddress}/api/ts1/reports/${testDetailId}/builder-draft`);
-      saveStatus.current.baseline = null;
+      saveStatus.current.baseline = reportData?.rowsChange ? "" : null;
       startFresh(false);
     } catch (err) {
       toast.error(err?.response?.data?.error || "Could not start over");
@@ -594,7 +647,7 @@ const ReportConfigDialogV2 = ({
         );
 
       case 1:
-        return <ReportContentStep value={content} onChange={setContent} eutRows={eutRows} allEutRows={allEutRows} eutMatch={eutMatch} />;
+        return <ReportContentStep value={content} onChange={setContent} eutRows={eutRows} allEutRows={allEutRows} eutMatch={eutMatch} eutNotFound={eutNotFound} testLines={reportData?.testRows || []} onChangeTests={onChangeTests ? changeTests : null} />;
 
       case 2:
         return (
@@ -667,8 +720,9 @@ const ReportConfigDialogV2 = ({
         );
 
       case 4: {
-        const photos = (fileCounts || []).filter(isReportPhoto);
-        const graphs = (fileCounts || []).filter((p) => p.phase === "graph");
+        const files = photosInReport(content, fileCounts || []);
+        const photos = files.filter(isReportPhoto);
+        const graphs = files.filter((p) => p.phase === "graph");
         const annexes = (fileCounts || []).filter((p) => p.phase === "annex");
         return (
           <Box>
@@ -768,6 +822,13 @@ const ReportConfigDialogV2 = ({
             <Button startIcon={<HelpOutlineIcon />} onClick={() => setHelpOpen(true)} sx={{ mr: 1 }}>
               How it works
             </Button>
+            {onChangeTests && (
+              <Tooltip title="Add another test of this job card, take one out, or change their order">
+                <Button startIcon={<PlaylistAddIcon />} onClick={changeTests} disabled={saveState.status === "saving"} sx={{ mr: 1 }}>
+                  Tests in this report ({reportTests.length})
+                </Button>
+              </Tooltip>
+            )}
             {testDetailId && (
               <Button onClick={saveProgress} sx={{ mr: 1 }} disabled={saveState.status === "saving"}>
                 Save progress

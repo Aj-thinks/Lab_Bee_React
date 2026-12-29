@@ -65,6 +65,7 @@ import {
 
 const ACTION_TEXT = {
   draft: "Draft",
+  tests_changed: "Tests in the report changed",
   send_review: "Sent for review",
   approve: "Review approved",
   return: "Returned with comments",

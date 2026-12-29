@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { DragDropContext, Draggable, Droppable } from "@hello-pangea/dnd";
 import {
   Alert,
@@ -44,6 +44,7 @@ import {
   photoModeOf,
   placesOffered,
   placesShown,
+  photosInReport,
   samplesOf,
 } from "../../Reports/reportLayouts";
 import SectionCard from "../../components/ReportConfig/SectionCard";
@@ -193,10 +194,12 @@ export default function PhotoManager({ testDetailId, content, onContent, onChang
     }
   };
 
+  const contentNow = useRef(content);
+  contentNow.current = content;
   const load = useCallback(() => {
     if (!testDetailId) return;
     listPhotos(testDetailId)
-      .then((list) => setPhotos(list.filter(isReportPhoto)))
+      .then((list) => setPhotos(photosInReport(contentNow.current, list).filter(isReportPhoto)))
       .catch((e) => toast.error(errorText(e, "Could not load the photos")));
   }, [testDetailId]);
   useEffect(() => {
@@ -627,7 +630,9 @@ export default function PhotoManager({ testDetailId, content, onContent, onChang
               title={
                 <SaveField
                   label={
-                    batchOfGroup(s) != null
+                    batchOfGroup(s) != null && content?.family === "sequence"
+                      ? "Test stage (prints with TEST SETUP PHOTOS after it)"
+                      : batchOfGroup(s) != null
                       ? "Batch heading (prints under TEST SETUP PHOTOS)"
                       : perTest
                         ? "Test stage (prints with PHOTOS after it)"
@@ -651,7 +656,7 @@ export default function PhotoManager({ testDetailId, content, onContent, onChang
                     color="error"
                     disabled={batchOfGroup(s) != null}
                     onClick={() => removeSample(s)}
-                    title={batchOfGroup(s) != null ? "A batch of Table 03: remove its row there" : "Remove"}
+                    title={batchOfGroup(s) != null ? "A row of Table 03: remove it there" : "Remove"}
                   >
                     <DeleteIcon fontSize="small" />
                   </IconButton>

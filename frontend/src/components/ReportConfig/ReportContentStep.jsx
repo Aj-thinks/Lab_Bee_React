@@ -24,6 +24,7 @@ import ArrowUpwardIcon from "@mui/icons-material/ArrowUpward";
 import ArrowDownwardIcon from "@mui/icons-material/ArrowDownward";
 import RestoreIcon from "@mui/icons-material/Restore";
 import PlaylistAddCheckIcon from "@mui/icons-material/PlaylistAddCheck";
+import PlaylistAddIcon from "@mui/icons-material/PlaylistAdd";
 import {
   COLUMN_TEXT,
   DATA_PAGE_MODES,
@@ -35,6 +36,7 @@ import {
   reportBatches,
   specsFor,
   withFamily,
+  withRowOrder,
 } from "../../Reports/reportLayouts";
 import SectionCard from "./SectionCard";
 import BoldTextField from "../BoldTextField";
@@ -171,7 +173,7 @@ function EutPicker({ open, onClose, allEuts, current, onApply }) {
  *
  * value: { family, title, euts, rows: [{ testId, eutSerial, test, profile, medium, duration, observation, specs: {title, lines} }], notes, table3, graphNote }
  */
-export default function ReportContentStep({ value, onChange, eutRows = [], allEutRows = [], eutMatch = "serial" }) {
+export default function ReportContentStep({ value, onChange, eutRows = [], allEutRows = [], eutMatch = "serial", eutNotFound = [], testLines = [], onChangeTests = null }) {
   const [pickerOpen, setPickerOpen] = useState(false);
   if (!value) return null;
   const allEuts = eutRowsOf(allEutRows.length ? allEutRows : eutRows);
@@ -196,12 +198,14 @@ export default function ReportContentStep({ value, onChange, eutRows = [], allEu
           medium: "",
           duration: "",
           observation: family.observation,
-          ...(family.specs ? { specs: { title: "TEST SPECIFICATIONS", lines: "" } } : {}),
+          ...(family.specs && value.family !== "sequence" ? { specs: { title: "TEST SPECIFICATIONS", lines: "" } } : {}),
         },
       ],
     });
   };
 
+  // the job card's test profiles, to pick one for a row
+  const profiles = [...new Map(testLines.filter((l) => String(l.testProfile || "").trim()).map((l) => [String(l.testProfile).trim(), l.test || ""])).entries()];
   const euts = value.euts || [];
   const setEut = (i, patch) => onChange({ ...value, euts: euts.map((e, k) => (k === i ? { ...e, ...patch } : e)) });
   const eutGrid = { display: "grid", gap: 1, alignItems: "center", gridTemplateColumns: { xs: "1fr", md: "28px 2fr 0.7fr 1fr 1fr 1.2fr auto" } };
@@ -248,7 +252,7 @@ export default function ReportContentStep({ value, onChange, eutRows = [], allEu
 
       <SectionCard
         title="Table 02 - EUT details"
-        subtitle="Filled automatically with this test's EUTs (by the EUT serial no. in Tests performed). Pick others from the job card, or add, change or remove rows; the S. No. follows the order."
+        subtitle="Filled automatically with this test's EUTs (by the EUT serial no. in Tests performed), one row per batch in a batch report. Pick others from the job card, or add, change or remove rows; the S. No. follows the order."
         action={
           <Stack direction="row" spacing={1}>
             <Tooltip title="Fill again with this test's EUTs, as matched from the job card">
@@ -275,6 +279,12 @@ export default function ReportContentStep({ value, onChange, eutRows = [], allEu
           <Alert severity="info" sx={{ mb: 1 }}>
             The test's EUT serial number (in Test details) didn't match any EUT of the job card, so all the job card's EUTs
             are listed. Remove the ones not tested in this report.
+          </Alert>
+        )}
+        {eutMatch === "part" && (
+          <Alert severity="warning" sx={{ mb: 1 }}>
+            Not in the job card's EUT details: serial number {eutNotFound.join("; ")} (typed in Tests performed). Check the rows with these
+            serial numbers here, or correct the job card and press Reload from the job card.
           </Alert>
         )}
         {eutMatch === "none" && euts.length === 0 && (
@@ -309,8 +319,14 @@ export default function ReportContentStep({ value, onChange, eutRows = [], allEu
 
       <SectionCard
         title="Table 03 - tests conducted"
-        subtitle="One row per test. Split a test into more rows when the report lists its parts (e.g. IP68: Dust Test (IP6X) and Water Test (IPX8)). The chamber column is filled from the chambers picked in Report Info."
+        subtitle="One row per test. Split a test into more rows when the report lists its parts (e.g. IP68: Dust Test (IP6X) and Water Test (IPX8)). The arrows change the order; the photos, test data and graphs follow it. The chamber column is filled from the chambers picked in Report Info."
         action={
+          <Stack direction="row" spacing={1} alignItems="center">
+          {onChangeTests && (
+            <Button size="small" variant="outlined" startIcon={<PlaylistAddIcon />} onClick={onChangeTests} sx={{ whiteSpace: "nowrap" }}>
+              Add or arrange tests
+            </Button>
+          )}
           <TextField
             select
             size="small"
@@ -322,6 +338,7 @@ export default function ReportContentStep({ value, onChange, eutRows = [], allEu
             <MenuItem value="sno">S. No. (1., 2. ...)</MenuItem>
             <MenuItem value="batch">Batch’s (Batch-01, Batch-02 ...)</MenuItem>
           </TextField>
+          </Stack>
         }
       >
         {value.rows.map((row, i) => (
@@ -333,7 +350,7 @@ export default function ReportContentStep({ value, onChange, eutRows = [], allEu
               <RowButtons
                 index={i}
                 count={value.rows.length}
-                onMove={(at, d) => onChange({ ...value, rows: moved(value.rows, at, d) })}
+                onMove={(at, d) => onChange(withRowOrder(value, moved(value.rows, at, d)))}
                 onRemove={(at) => onChange({ ...value, rows: value.rows.filter((_, k) => k !== at) })}
               />
             </Stack>
@@ -356,14 +373,25 @@ export default function ReportContentStep({ value, onChange, eutRows = [], allEu
                     onChange={(e) => {
                       const patch = { [c]: e.target.value };
                       // a renamed IP test gets matching specifications if they were never changed
-                      if (c === "test" && family.specs && (!row.specs?.lines || row.specs.lines === specsFor(row.test).lines)) patch.specs = specsFor(e.target.value);
+                      if (c === "test" && family.specs && (value.family !== "sequence" || row.specs) && (!row.specs?.lines || row.specs.lines === specsFor(row.test).lines)) patch.specs = specsFor(e.target.value);
                       setRow(i, patch);
                     }}
                   />
+                  {c === "profile" && !String(row.profile || "").trim() && profiles.length > 0 && (
+                    <Typography variant="caption" color="warning.dark" component="div" sx={{ mt: 0.5 }}>
+                      No profile in the job card fits this test's name. Pick one:{" "}
+                      {profiles.map(([text, test]) => (
+                        <Button key={text} size="small" sx={{ textTransform: "none", py: 0, fontSize: 12, textAlign: "left" }} onClick={() => setRow(i, { profile: text })}>
+                          {test ? `${test}: ` : ""}
+                          {text}
+                        </Button>
+                      ))}
+                    </Typography>
+                  )}
                 </Grid>
                 )
               )}
-              {family.specs && (
+              {family.specs && (value.family !== "sequence" || row.specs) && (
                 <>
                   <Grid item xs={12} sm={5}>
                     <TextField
@@ -488,7 +516,9 @@ export default function ReportContentStep({ value, onChange, eutRows = [], allEu
             value={dataPageModeOf(value)}
             onChange={(e) => onChange({ ...value, graphDataPage: e.target.value })}
             helperText={
-              reportBatches(value).length
+              value.family === "sequence"
+                ? "Each thermal test's data table shows its own test dates, profile and units, before its graphs."
+                : reportBatches(value).length
                 ? "Batches: each batch's data table shows its own test dates, profile and units. Add each batch's graphs under it in the Graphs step."
                 : "Printed above the first graph image."
             }

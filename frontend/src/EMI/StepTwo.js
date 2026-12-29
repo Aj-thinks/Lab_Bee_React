@@ -254,6 +254,19 @@ export default function EMIJCStepTwo() {
       align: "center",
     },
     {
+      // the chambers of the slot booking (also in Backend/emiMachinesAPI.js)
+      id: "testMachine",
+      label: "Chamber / Machine",
+      width: 200,
+      type: "select",
+      options: [
+        { id: "Main Chamber", label: "Main Chamber" },
+        { id: "CS Lab 1", label: "CS Lab 1" },
+        { id: "CS Lab 2", label: "CS Lab 2" },
+      ],
+      align: "center",
+    },
+    {
       id: "testStandard",
       label: "Test Standard",
       width: 200,
