@@ -1,4 +1,5 @@
 const bcrypt = require("bcrypt"); // Import bcrypt package in order to encrypt the password
+const loginLimit = require("./access/loginLimit");
 const saltRounds = 10; // Let saltRoulds be '10' for hasing purpose
 const jwt = require("jsonwebtoken"); // Import jsonwebtoken package in order to create tokens
 const crypto = require("crypto");
@@ -140,6 +141,12 @@ function usersDataAPIs(app, io, labbeeUsers) {
     const email = cleanEmail(req.body.email);
     const { password } = req.body;
 
+    const wait = loginLimit.minutesToWait(req.ip, email);
+    if (wait) {
+      return res.status(429).json({ message: `Too many wrong passwords. Try again in ${wait} minute${wait === 1 ? "" : "s"}, or reset your password.` });
+    }
+    loginLimit.countTry(req.ip, email);
+
     // Perform a database query to find the user with the provided email
     const usersList = "SELECT * FROM labbee_users WHERE email = ?";
 
@@ -151,8 +158,8 @@ function usersDataAPIs(app, io, labbeeUsers) {
       }
 
       if (result.length === 0) {
-        // User not found
-        return res.status(401).json({ message: "User not found" });
+        // The same answer as for a wrong password: it doesn't tell which emails have an account
+        return res.status(401).json({ message: "Incorrect email or password" });
       }
 
       const user = result[0];
@@ -162,8 +169,9 @@ function usersDataAPIs(app, io, labbeeUsers) {
 
         if (!matched) {
           // Incorrect password
-          return res.status(401).json({ message: "Incorrect password" });
+          return res.status(401).json({ message: "Incorrect email or password" });
         }
+        loginLimit.loginWorked(req.ip, email);
 
         // A disabled account (new sign-up, or switched off) can't log in
         if (user.user_status !== "Enable") {

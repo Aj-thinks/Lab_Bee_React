@@ -80,6 +80,8 @@ export default function Login() {
     } catch (error) {
       if (error.response && error.response.status === 401) {
         toast.warning("Incorrect Email or Password", error.response);
+      } else if (error.response?.status === 429) {
+        toast.warning(error.response.data?.message || "Too many wrong passwords. Try again later.");
       } else {
         toast.error("Login Error", error);
       }

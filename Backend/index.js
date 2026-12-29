@@ -121,17 +121,27 @@ const io = socketIo(server, {
 
 let labbeeUsers = {};
 
-io.on("connection", (socket) => {
-  socket.on("user_connected", (user) => {
-    // labbeeUsers[socket.id] = user;
-    // Store the user's name, department, and role
-    labbeeUsers[socket.id] = {
-      name: user.username,
-      department: user.department,
-      role: user.userRole,
-    };
+// Live notifications only for logged-in users (the session is read below, io.engine.use)
+io.use((socket, next) => {
+  const { session: login, sessionID } = socket.request;
+  if (!login?.user_id) return next(new Error("Please log in"));
+  db.query("SELECT revoked FROM active_users_session WHERE session_id = ?", [sessionID], (err, rows) =>
+    next(!err && rows[0]?.revoked === 1 ? new Error("Please log in") : undefined),
+  );
+});
 
-    // console.log("Current connected users:", labbeeUsers);
+io.on("connection", (socket) => {
+  // Who it is comes from the login session, never from what the browser says: the
+  // notifications of enquiries, quotations... are sent to these names, departments and roles
+  socket.on("user_connected", async () => {
+    try {
+      const me = await require("./access/accessControl").accessOf(socket.request.session.user_id);
+      if (!me) return socket.disconnect(true); // the account was removed or switched off
+      if (!socket.connected) return; // left meanwhile
+      labbeeUsers[socket.id] = { name: me.user.name, department: me.department, role: me.role };
+    } catch (err) {
+      console.error("Live notifications: could not read the user:", err.message);
+    }
   });
 
   socket.on("user_disconnected", () => {
@@ -199,23 +209,23 @@ const sessionStore = new MySQLStore({
   },
 });
 
-app.use(
-  session({
-    // Without SESSION_SECRET in production: a random one, so everyone logs in again after a restart
-    secret:
-      process.env.SESSION_SECRET ||
-      (process.env.NODE_ENV === "production" ? require("crypto").randomBytes(32).toString("hex") : "secret"),
-    resave: false,
-    saveUninitialized: false,
-    store: sessionStore,
-    cookie: {
-      secure: !!(useHttps && serverOptions), // only when this server itself runs HTTPS
-      httpOnly: true,
-      sameSite: "lax",
-      maxAge: 540 * 60 * 1000, // 9 hours
-    },
-  }),
-);
+const sessionMiddleware = session({
+  // Without SESSION_SECRET in production: a random one, so everyone logs in again after a restart
+  secret:
+    process.env.SESSION_SECRET ||
+    (process.env.NODE_ENV === "production" ? require("crypto").randomBytes(32).toString("hex") : "secret"),
+  resave: false,
+  saveUninitialized: false,
+  store: sessionStore,
+  cookie: {
+    secure: !!(useHttps && serverOptions), // only when this server itself runs HTTPS
+    httpOnly: true,
+    sameSite: "lax",
+    maxAge: 540 * 60 * 1000, // 9 hours
+  },
+});
+app.use(sessionMiddleware);
+io.engine.use(sessionMiddleware); // the same login for the live notifications
 
 if (process.env.NODE_ENV === "production" && !process.env.SESSION_SECRET) {
   console.warn("SESSION_SECRET is not set: using a random one, so users must log in again after every restart.");
@@ -498,7 +508,7 @@ testNameLinksAPIs(app);
 const { standardsAPIs } = require("./FeasibilityAutomation/standards/StandardsAPI");
 standardsAPIs(app);
 
-// Ask Lab Bee (beta): chat with the local model on this server (Administration
+// Ask Lab Bee (beta): chat with the lab's own model (Administration
 // only until the menu is given to others in Users & Access)
 const { assistantAPIs } = require("./assistant/AssistantAPI");
 assistantAPIs(app);
