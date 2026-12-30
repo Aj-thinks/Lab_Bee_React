@@ -1,5 +1,5 @@
 /* eslint-disable no-unused-vars */
-import { useContext, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
 import {
@@ -33,7 +33,6 @@ import {
 import LinkIcon from "@mui/icons-material/Link";
 import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import EmailOutlinedIcon from "@mui/icons-material/EmailOutlined";
-import { UserContext } from "../Pages/UserContext";
 
 import { serverBaseAddress } from "../Pages/APIPage";
 
@@ -147,7 +146,6 @@ export default function QuotationsDashboard() {
   const [monthlyGrowth, setMonthlyGrowth] = useState(0);
 
   const isSmallScreen = useMediaQuery((theme) => theme.breakpoints.down("sm"));
-  const { loggedInUserId } = useContext(UserContext);
 
   const navigate = useNavigate();
 
@@ -191,7 +189,6 @@ export default function QuotationsDashboard() {
         {
           customer_name: linkCustomerName,
           customer_email: linkCustomerEmail,
-          generated_by: loggedInUserId,
         },
       );
       setGeneratedLink(res.data.link);

@@ -210,6 +210,7 @@ const intakeAPIs = (app) => {
       const id = parseInt(req.params.id);
       const [request] = await query("SELECT * FROM feasibility_requests WHERE id = ?", [id]);
       if (!request) return res.status(404).json({ error: "Enquiry not found" });
+      if (request.feasibility_result === "not_feasible") return res.status(409).json({ error: "This enquiry is not feasible, so there is nothing to quote" });
       const draft = await workflow.prepareDraft(id, request, userId);
       if (request.stage === "quote") await started(id, userId);
       res.json({ draft });

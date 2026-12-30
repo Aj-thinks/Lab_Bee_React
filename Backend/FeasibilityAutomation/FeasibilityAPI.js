@@ -51,11 +51,8 @@ const sendConfirmationEmail = (to, contactName, reference, companyName) => {
 const feasibilityAPIs = (app) => {
   // Staff generates a unique link for a customer (authenticated)
   app.post("/api/feasibility/generate-link", (req, res) => {
-    const { customer_email, customer_name, generated_by } = req.body;
-
-    if (!generated_by) {
-      return res.status(400).json({ error: "generated_by is required" });
-    }
+    const { customer_email, customer_name } = req.body;
+    const generated_by = req.session.user_id; // requireLogin made sure of it
 
     const token = crypto.randomBytes(32).toString("hex");
     const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000); // 7 days
@@ -80,7 +77,7 @@ const feasibilityAPIs = (app) => {
           return res.status(500).json({ error: "Failed to generate link" });
         }
 
-        const frontendUrl = process.env.FRONTEND_URL || "http://localhost:3000";
+        const frontendUrl = process.env.FRONTEND_URL || req.get("origin") || "http://localhost:3000"; // origin: the address Lab Bee is open at
         const link = `${frontendUrl}/feasibility-request?token=${token}`;
         res.json({ success: true, token, link, expires_at: expiresAt });
       },

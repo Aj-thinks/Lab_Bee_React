@@ -26,9 +26,10 @@ import {
 import AddCircleOutlineIcon from "@mui/icons-material/AddCircleOutline";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import ScienceIcon from "@mui/icons-material/Science";
+import { serverBaseAddress } from "../Pages/APIPage";
 import beanalyticLogo from "../images/BeanalyticLogo.jpg";
 
-const API_BASE = process.env.REACT_APP_API_URL || "http://localhost:4001";
+const API_BASE = serverBaseAddress;
 
 const TEST_CATEGORIES = [
   { value: "TS1", label: "TS1 – Environmental Testing" },

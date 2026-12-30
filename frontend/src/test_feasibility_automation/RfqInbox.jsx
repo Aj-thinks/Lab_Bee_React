@@ -173,7 +173,7 @@ export default function RfqInbox() {
       field: "summary",
       headerName: "Summary",
       flex: 1.4,
-      minWidth: 260,
+      minWidth: 190,
       headerClassName: "header",
       sortable: false,
       renderCell: (params) => (
@@ -322,7 +322,7 @@ export default function RfqInbox() {
     <Box>
       {/* Header */}
       <Box display="flex" justifyContent="space-between" alignItems="flex-start" mb={1} flexWrap="wrap" gap={1}>
-        <Box>
+        <Box textAlign="left">
           <Typography variant="h5" fontWeight={700} color="#003366">
             Enquiries
           </Typography>

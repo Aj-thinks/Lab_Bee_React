@@ -76,9 +76,9 @@ The review read login, files, uploads, public links, saving and permissions clos
 | Item | Detail |
 |---|---|
 | `nginx/nginx.conf` in the repo | Add `client_max_body_size 100m;` and `proxy_read_timeout 180s;`, or the next copy of this file onto the server removes them. |
-| Customer portal address | `REACT_APP_API_URL` is missing from `frontend/.env.production`, so the form would call `localhost:4001`. See section 6 for `FRONTEND_URL` too. |
-| Not-feasible draft quote | Only the screen stops it. `POST /api/enquiries/:id/draft-quote` should refuse as well. |
-| `generate-link` | Takes `generated_by` from the request. It should use the logged-in user. |
+| Customer portal address | Done 2026-12-30. |
+| Not-feasible draft quote | Done 2026-12-30. |
+| `generate-link` | Done 2026-12-30. |
 | Backend `package.json` | Holds React packages it doesn't need. They cause the peer conflict that forces `--legacy-peer-deps`. Remove them. |
 | Quote-stage permissions | Still hard-coded to Accounts and Marketing (`SALES` in `enquiry/workflow.js`) instead of the access settings. |
 | NABL status | Not yet carried from the enquiry into job cards and reports. |
@@ -139,11 +139,11 @@ File: `Backend/.env.production`. Open it with `nano`, then run `pm2 restart labb
 | `EMAIL_INTAKE_ENABLED` | Starts the email reader | Keep `false` until testing is finished |
 | `EMAIL_INTAKE_INTERVAL_MIN`, `EMAIL_INTAKE_FIRST_LOOKBACK_H` | How often to check, and how far back the first run reads | Defaults: 5 minutes, 24 hours |
 | `INTERNAL_DOMAINS` | Staff email domains | Default: `beanalytic.com` |
-| `FRONTEND_URL` | Address in customer portal links | **Missing.** Set to `https://labbee.beanalytic.com`, or links point to localhost. |
+| `FRONTEND_URL` | Address in customer portal links | Optional since 2026-12-30: without it, links use the address Lab Bee is open at. |
 | `RFQ_FILES_DIR` | Where email attachments are stored | Optional |
 | `REPORT_PUBLIC_BASE_URL` | Customer report links | Default is the public address |
 
-In `frontend/.env.production`, add `REACT_APP_API_URL` with the same address as `REACT_APP_SERVER_BASE_ADDRESS`, then rebuild the frontend.
+`REACT_APP_API_URL` is no longer needed (2026-12-30).
 
 ## 7. Excel files to import
 

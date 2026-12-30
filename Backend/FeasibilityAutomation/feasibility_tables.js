@@ -883,6 +883,11 @@ async function migrateFeasibilityForEmailIntake() {
       "SELECT 1 FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = 'feasibility_requests' AND index_name = 'idx_fr_stage'",
     );
     if (!stageIdx.length) await q("ALTER TABLE feasibility_requests ADD INDEX idx_fr_stage (stage)");
+    // The Enquiries list counts the emails, attachments and tests of every enquiry
+    for (const [table, index] of [["inbound_emails", "idx_ie_request_id"], ["feasibility_request_tests", "idx_frt_request_id"]]) {
+      const have = await q("SELECT 1 FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = ? AND column_name = 'request_id'", [table]);
+      if (!have.length) await q(`ALTER TABLE ${table} ADD INDEX ${index} (request_id)`);
+    }
     // RFQ numbers: enquiries without one are numbered, then the number must be unique
     await require("./enquiry/rfqNumber").backfill(q);
     const numberIdx = await q(
