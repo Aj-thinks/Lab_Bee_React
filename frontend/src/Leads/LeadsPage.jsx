@@ -41,7 +41,7 @@ const COLUMNS = [
     field: "company",
     headerName: "Customer",
     flex: 1.3,
-    minWidth: 190,
+    minWidth: 175,
     valueGetter: (_, l) => nameOf(l),
     renderCell: ({ row }) => (
       <Box sx={{ lineHeight: 1.3, py: 0.75, minWidth: 0 }}>
@@ -65,17 +65,39 @@ const COLUMNS = [
   {
     field: "source",
     headerName: "Found through",
-    width: 150,
+    width: 135,
     renderCell: ({ row }) => <Chip size="small" variant="outlined" label={row.source} />,
   },
   { field: "received", headerName: "Date", width: 110, valueFormatter: (v) => dateText(v) },
 ];
 const OWNER = { field: "owner_name", headerName: "Handled by", width: 130, valueGetter: (v) => v || "Nobody yet" };
+// The newest quotation of the lead
+const QUOTE = {
+  field: "quotations",
+  headerName: "Quotation",
+  width: 135,
+  sortable: false,
+  renderCell: ({ value: quotes }) => {
+    const last = quotes[quotes.length - 1];
+    if (!last) return "–";
+    return (
+      <Box sx={{ lineHeight: 1.3, py: 0.75, minWidth: 0 }} title={quotes.map((q) => q.number).join(", ")}>
+        <Typography variant="body2" noWrap>
+          {last.value != null ? rupees(last.value) : "No amount"}
+          {quotes.length > 1 ? ` (${quotes.length})` : ""}
+        </Typography>
+        <Typography variant="caption" color="text.secondary" noWrap display="block">
+          {last.number}
+        </Typography>
+      </Box>
+    );
+  },
+};
 const LAST = {
   field: "last_followup_at",
   headerName: "Last follow-up",
   flex: 1,
-  minWidth: 150,
+  minWidth: 125,
   renderCell: ({ row }) =>
     row.followups ? (
       <Box sx={{ lineHeight: 1.3, py: 0.75, minWidth: 0 }} title={row.last_note || ""}>
@@ -102,7 +124,7 @@ const NEXT = {
 const CLOSED = { field: "closed_at", headerName: "Decided on", width: 115, valueFormatter: (v) => dateText(v) };
 const VALUE = { field: "value", headerName: "Order value", width: 130, valueFormatter: (v) => (v ? rupees(v) : "–") };
 const REASON = { field: "reason", headerName: "Reason", width: 190 };
-const VIEW_COLUMNS = { due: [OWNER, LAST, NEXT], open: [OWNER, LAST, NEXT], won: [OWNER, CLOSED, VALUE], lost: [OWNER, CLOSED, REASON] };
+const VIEW_COLUMNS = { due: [QUOTE, OWNER, LAST, NEXT], open: [QUOTE, OWNER, LAST, NEXT], won: [QUOTE, OWNER, CLOSED, VALUE], lost: [QUOTE, OWNER, CLOSED, REASON] };
 
 /** Leads & Follow-ups: leads added by sales and the email enquiries, in one list. */
 export default function LeadsPage() {
@@ -265,7 +287,7 @@ export default function LeadsPage() {
 
       <Box mb={1.5} sx={{ bgcolor: "background.paper" }}>
         <SearchBar
-          placeholder="Search customer, contact, phone, email, requirement, enquiry number or person"
+          placeholder="Search customer, contact, phone, email, requirement, enquiry or quotation number, or person"
           searchInputText={search}
           onChangeOfSearchInput={(e) => setSearch(e.target.value)}
           onClearSearchInput={() => setSearch("")}
@@ -325,6 +347,7 @@ export default function LeadsPage() {
           capabilityGaps={data.capabilityGaps}
           userId={userId}
           isAdmin={isAdmin}
+          canQuote={!!access?.menus?.includes("quotations")}
           canOpenEnquiry={!!access?.menus?.includes("rfq_inbox")}
           onClose={() => setOpenKey(null)}
           onChanged={changed}

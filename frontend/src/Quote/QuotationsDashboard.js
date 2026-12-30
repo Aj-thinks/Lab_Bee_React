@@ -68,6 +68,12 @@ const rowMatches = (row, text) => {
   return !q || Object.values(row).some((v) => v !== null && v !== undefined && String(v).toLowerCase().includes(q));
 };
 
+const RESULTS = {
+  open: { label: "Open", color: "primary" },
+  won: { label: "Converted", color: "success" },
+  lost: { label: "Not converted", color: "error" },
+};
+
 export default function QuotationsDashboard() {
   // State variables to hold the data fetched from the database:
 
@@ -419,7 +425,7 @@ export default function QuotationsDashboard() {
     {
       field: "quotation_ids",
       headerName: "Quotation ID",
-      width: 280,
+      width: 250,
       align: "center",
       headerAlign: "center",
       headerClassName: "custom-header-color",
@@ -427,7 +433,7 @@ export default function QuotationsDashboard() {
     {
       field: "company_name",
       headerName: "Company",
-      width: 280,
+      width: 240,
       align: "center",
       headerAlign: "center",
       headerClassName: "custom-header-color",
@@ -435,7 +441,7 @@ export default function QuotationsDashboard() {
     {
       field: "formatted_quote_given_date",
       headerName: "Quote Given Date",
-      width: 280,
+      width: 160,
       align: "center",
       headerAlign: "center",
       headerClassName: "custom-header-color",
@@ -443,7 +449,7 @@ export default function QuotationsDashboard() {
     {
       field: "quote_category",
       headerName: "Category",
-      width: 280,
+      width: 190,
       align: "center",
       headerAlign: "center",
       headerClassName: "custom-header-color",
@@ -453,10 +459,38 @@ export default function QuotationsDashboard() {
     {
       field: "quote_created_by",
       headerName: "Quote Given By",
-      width: 280,
+      width: 200,
       align: "center",
       headerAlign: "center",
       headerClassName: "custom-header-color",
+    },
+    {
+      // the result of its lead; a click opens the lead (quotations from before 30 Dec 2026 have none)
+      field: "lead_status",
+      headerName: "Result",
+      width: 150,
+      align: "center",
+      headerAlign: "center",
+      headerClassName: "custom-header-color",
+      valueGetter: (value) => RESULTS[value]?.label || "",
+      renderCell: ({ row }) => {
+        const result = RESULTS[row.lead_status];
+        if (!result) return "–";
+        return (
+          <Tooltip title="Open its follow-ups">
+            <Chip
+              size="small"
+              color={result.color}
+              variant={row.lead_status === "open" ? "outlined" : "filled"}
+              label={result.label}
+              onClick={(e) => {
+                e.stopPropagation(); // not the preview of the row
+                navigate(`/sales_leads?open=${row.lead_key}`);
+              }}
+            />
+          </Tooltip>
+        );
+      },
     },
   ];
 

@@ -81,7 +81,7 @@ export default function LeadForm({ open, lead, people, sources, userId, onClose,
           </Grid>
           <Grid item xs={12} sm={lead ? 12 : 4}>
             <TextField select required label="Found through" {...field("source")}>
-              {sources.map((s) => (
+              {[...sources, ...(lead && !sources.includes(lead.source) ? [lead.source] : [])].map((s) => (
                 <MenuItem key={s} value={s}>
                   {s}
                 </MenuItem>

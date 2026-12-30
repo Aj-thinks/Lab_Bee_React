@@ -229,7 +229,7 @@ const intakeAPIs = (app) => {
       const quotationIds = String(req.body.quotation_ids || "").trim();
       if (!quotationIds) return res.status(400).json({ error: "Quotation number is required" });
       const value = req.body.value === "" || req.body.value == null ? null : Number(req.body.value);
-      await linkQuotation(id, quotationIds, Number.isFinite(value) ? value : null);
+      await linkQuotation(id, quotationIds, Number.isFinite(value) ? value : null, userId);
       await workflow.logEvent(id, "quotation_saved", { userId, note: quotationIds, data: { quotation_ref: quotationIds, quote_value: value } });
       await started(id, userId);
       res.json({ success: true });

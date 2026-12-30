@@ -10,7 +10,7 @@ export const dateText = (d) => (d ? dayjs(d).format("DD MMM YYYY") : "–");
 export const today = () => dayjs().format("YYYY-MM-DD");
 // The search box (the dashboard's figures use the same fields, Backend/leads/LeadsAPI.js)
 export const matches = (l, search) =>
-  [l.company, l.person, l.phone, l.email, l.requirement, l.reference, l.owner_name, l.source].some((v) => String(v || "").toLowerCase().includes(search));
+  [l.company, l.person, l.phone, l.email, l.requirement, l.reference, l.owner_name, l.source, ...l.quotations.map((q) => q.number)].some((v) => String(v || "").toLowerCase().includes(search));
 export const nameOf = (l) => l.company || l.person || l.email || l.reference || "Unknown customer";
 
 export const METHODS = { call: "Phone call", email: "Email", visit: "Visit / meeting", other: "Other" };
@@ -34,9 +34,12 @@ export const STAGE_LABELS = { won: "Converted", lost: "Not converted" };
 export const stageOf = (l) => {
   if (l.status !== "open") return l.status === "won" ? "won" : "lost";
   if (l.kind === "email" && l.stage_key !== "new") return l.stage_key;
-  return l.followups ? "followup" : "new";
+  return l.followups || l.quotations.length ? "followup" : "new";
 };
 export const stageLabel = (l) => STAGE_LABELS[stageOf(l)] || STAGES[stageOf(l)]?.label || l.stage;
+
+// The newest quotation of a lead that has an amount
+export const lastQuote = (l) => [...l.quotations].reverse().find((q) => q.value != null);
 
 // The next working day (Monday to Friday), n days from today at the earliest
 export const workingDay = (n) => {

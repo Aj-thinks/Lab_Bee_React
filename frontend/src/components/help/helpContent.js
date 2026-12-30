@@ -62,6 +62,15 @@ export const PAGE_HELP = {
         ],
       },
       {
+        heading: "Quotations",
+        points: [
+          "Create quotation - opens a new quotation with the customer filled in; it is linked to the lead when you save it.",
+          "A quotation made on the Quotations page without a lead starts a follow-up by itself, for the person who made it, 3 working days later. If the customer already has an open lead, Lab Bee asks whether the quotation belongs to it.",
+          "Link existing - for quotations made before, or when it was put under the wrong lead. The broken link icon takes a quotation off the lead; the quotation itself stays.",
+          "The Quotations page shows the result of each quotation: Open, Converted or Not converted. Click it to open the lead.",
+        ],
+      },
+      {
         heading: "Email enquiries",
         points: [
           "They are the same records as on the Enquiries page. Marking one Converted or Not converted here also closes the enquiry there.",

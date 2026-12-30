@@ -11,6 +11,8 @@
 // department to the leads of the whole department or of everyone (accessControl salesPeople).
 // Administration sees every lead, and only Administration the dashboard (/api/leads/dashboard).
 //
+// Quotations of a lead: quoteLinks.js (the routes to link them are in BEAQuotationsTable.js).
+//
 // Daily work: the menu badge and the morning reminder are in leadReminders.js.
 
 const dayjs = require("dayjs");
@@ -20,6 +22,8 @@ const workflow = require("../FeasibilityAutomation/enquiry/workflow");
 const { notify } = require("../FeasibilityAutomation/enquiry/notify");
 const { leadStats } = require("./leadStats");
 const { MENU_KEY, SALES, ENQUIRY_OWNER_JOINS, labToday, workOf, startReminders } = require("./leadReminders");
+
+const { QUOTE_SOURCE, quotesByLead } = require("./quoteLinks");
 
 const query = (sql, params) => db.promise().query(sql, params).then(([rows]) => rows);
 const fail = (status, message, extra) => Object.assign(new Error(message), { status, extra });
@@ -97,7 +101,8 @@ const checkOwner = async (id) => {
   return p;
 };
 
-const leadFields = (body) => {
+// kept: the source of a lead made from a quotation can stay when the lead is corrected
+const leadFields = (body, kept = null) => {
   const row = {
     company_name: text(body.company_name, 255),
     contact_person: text(body.contact_person, 255),
@@ -109,7 +114,7 @@ const leadFields = (body) => {
   if (!row.company_name && !row.contact_person) throw fail(400, "Enter the company or the contact person");
   if (!row.phone && !row.email) throw fail(400, "Enter a phone number or an email address");
   if (row.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(row.email)) throw fail(400, "The email address is not complete");
-  if (!SOURCES.includes(row.source)) throw fail(400, "Choose where the lead came from");
+  if (!SOURCES.includes(row.source) && !(kept === QUOTE_SOURCE && row.source === kept)) throw fail(400, "Choose where the lead came from");
   return row;
 };
 
@@ -135,7 +140,7 @@ const canSee = (lead, me) =>
 /** Every lead of both kinds, newest first, with the same fields. Give people only what canSee allows. */
 async function allLeads(me) {
   const seen = access.enquiryFilter(me, "fr");
-  const [manual, enquiries, manualUps, enquiryUps] = await Promise.all([
+  const [manual, enquiries, manualUps, enquiryUps, quotes] = await Promise.all([
     query(
       `SELECT l.*, DATE_FORMAT(l.next_followup_at, '%Y-%m-%d') AS next_date, o.name AS owner_name, c.name AS created_by_name
        FROM sales_leads l LEFT JOIN labbee_users o ON o.id = l.owner_id LEFT JOIN labbee_users c ON c.id = l.created_by
@@ -143,7 +148,7 @@ async function allLeads(me) {
     ),
     query(
       `SELECT fr.id, fr.rfq_number, fr.source, fr.company_name, fr.contact_person, fr.contact_phone, fr.contact_email, fr.email_subject,
-              fr.stage, fr.outcome_reason, fr.won_value, fr.quote_value, DATE_FORMAT(fr.next_followup_at, '%Y-%m-%d') AS next_date,
+              fr.stage, fr.feasibility_result, fr.outcome_reason, fr.won_value, fr.quote_value, DATE_FORMAT(fr.next_followup_at, '%Y-%m-%d') AS next_date,
               COALESCE(m.received, fr.created_at) AS received, COALESCE(fr.closed_at, fr.stage_changed_at, fr.updated_at) AS closed,
               lo.id AS owner_id, lo.name AS owner_name
        FROM feasibility_requests fr
@@ -154,6 +159,7 @@ async function allLeads(me) {
     ),
     followUps("sales_lead_events", "lead_id", "followup"),
     followUps("rfq_events", "request_id", "followup_note"),
+    quotesByLead(),
   ]);
 
   const common = (up) => ({ followups: up?.n || 0, last_followup_at: up?.created_at || null, last_note: up?.note?.slice(0, 200) || null });
@@ -164,7 +170,7 @@ async function allLeads(me) {
       source: l.source, received: l.created_at, status: l.status, reason: l.lost_reason,
       value: l.status === "won" ? Number(l.won_value) || 0 : null, closed_at: l.status === "open" ? null : l.closed_at,
       next_date: l.status === "open" ? l.next_date : null, owner_id: l.owner_id, owner_name: l.owner_name,
-      created_by: l.created_by, created_by_name: l.created_by_name, ...common(manualUps.get(l.id)),
+      created_by: l.created_by, created_by_name: l.created_by_name, quotations: quotes.get(`manual-${l.id}`) || [], ...common(manualUps.get(l.id)),
     })),
     ...enquiries.map((r) => {
       const open = !workflow.STAGES[r.stage]?.closed;
@@ -176,7 +182,8 @@ async function allLeads(me) {
         reason: status !== "lost" ? null : r.stage === "not_feasible" ? "Not feasible" : r.outcome_reason,
         value: status === "won" ? Number(r.won_value ?? r.quote_value) || 0 : null, closed_at: open ? null : r.closed,
         next_date: open ? r.next_date : null, owner_id: r.owner_id, owner_name: r.owner_name,
-        created_by: null, created_by_name: null, ...common(enquiryUps.get(r.id)),
+        created_by: null, created_by_name: null, not_feasible: r.feasibility_result === "not_feasible",
+        quotations: quotes.get(`email-${r.id}`) || [], ...common(enquiryUps.get(r.id)),
       };
     }),
   ];
@@ -187,7 +194,7 @@ const loadLeads = async (me) => (await allLeads(me)).filter((l) => canSee(l, me)
 
 // The search box of the page (the same fields as in frontend Leads/leadHelpers.js)
 const matches = (l, search) =>
-  [l.company, l.person, l.phone, l.email, l.requirement, l.reference, l.owner_name, l.source].some((v) => String(v || "").toLowerCase().includes(search));
+  [l.company, l.person, l.phone, l.email, l.requirement, l.reference, l.owner_name, l.source, ...l.quotations.map((q) => q.number)].some((v) => String(v || "").toLowerCase().includes(search));
 
 const manualLead = async (id) => {
   const [lead] = await query("SELECT * FROM sales_leads WHERE id = ? AND deleted_at IS NULL", [id]);
@@ -196,7 +203,28 @@ const manualLead = async (id) => {
 };
 
 // Enquiry events worth showing to sales (the full timeline is on the Enquiries page)
-const ENQUIRY_EVENTS = ["created", "customer_email", "need_info", "feasibility_done", "reply_sent", "quote_requested", "quote_sent", "thank_you", "followup_note", "note", "won", "lost", "close", "reopen", "lead_owner"];
+const ENQUIRY_EVENTS = ["created", "customer_email", "need_info", "feasibility_done", "reply_sent", "quote_requested", "quote_sent", "quotation_saved", "quotation_removed", "thank_you", "followup_note", "note", "won", "lost", "close", "reopen", "lead_owner"];
+
+// The lead, when this user may see it (canSee); me.sees: salesPeople()
+const findLead = async (kind, leadId, me) => {
+  const id = Number(leadId);
+  if (!Number.isInteger(id) || id <= 0) throw fail(400, "Lead id missing");
+  let lead;
+  let owner;
+  if (kind === "manual") {
+    lead = await manualLead(id);
+    owner = lead.owner_id;
+    if (!canSee({ ...lead, kind }, me)) throw fail(403, "This lead belongs to someone else");
+  } else if (kind === "email") {
+    [lead] = await query(`SELECT fr.*, lo.id AS sales_id, lo.name AS sales_name FROM feasibility_requests fr ${ENQUIRY_OWNER_JOINS} WHERE fr.id = ?`, [SALES, id]);
+    if (!lead) throw fail(404, "Enquiry not found");
+    if (!access.canSeeEnquiry(lead, me)) throw fail(403, "This enquiry is for another department");
+    owner = lead.sales_id;
+    const status = workflow.STAGES[lead.stage]?.closed ? "closed" : "open";
+    if (!canSee({ kind, status, owner_id: owner }, me)) throw fail(403, owner ? `${lead.sales_name} handles this enquiry` : "This enquiry is closed");
+  } else throw fail(404, "Lead not found");
+  return { kind, id, lead, owner };
+};
 
 const history = (kind, id) =>
   kind === "manual"
@@ -222,6 +250,13 @@ const similarLeads = (leads, row) =>
   );
 
 // ---- Changing manual leads (each guarded, so two people can't both close a lead) -----
+
+/** The open leads of a customer {company_name, email, phone}: those this user sees, and who handles the others */
+const openLeadsOf = async (row, me) => {
+  const similar = similarLeads(await allLeads(me), row);
+  const others = similar.filter((l) => !canSee(l, me));
+  return { leads: similar.filter((l) => canSee(l, me)), others: [...new Set(others.map((l) => l.owner_name).filter(Boolean))] };
+};
 
 const nameOf = (lead) => lead.company_name || lead.contact_person;
 const tell = ({ key, ...msg }) => notify({ ...msg, link: `/sales_leads?open=${key}`, event: "lead_notification" }).catch((e) => console.error("lead notify:", e.message));
@@ -286,26 +321,7 @@ const leadsAPIs = (app) => {
     }
   };
 
-  // The lead of /:kind/:id, when this user may see it (canSee)
-  const target = async (req, me, kind = req.params.kind) => {
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id) || id <= 0) throw fail(400, "Lead id missing");
-    let lead;
-    let owner;
-    if (kind === "manual") {
-      lead = await manualLead(id);
-      owner = lead.owner_id;
-      if (!canSee({ ...lead, kind }, me)) throw fail(403, "This lead belongs to someone else");
-    } else if (kind === "email") {
-      [lead] = await query(`SELECT fr.*, lo.id AS sales_id, lo.name AS sales_name FROM feasibility_requests fr ${ENQUIRY_OWNER_JOINS} WHERE fr.id = ?`, [SALES, id]);
-      if (!lead) throw fail(404, "Enquiry not found");
-      if (!access.canSeeEnquiry(lead, me)) throw fail(403, "This enquiry is for another department");
-      owner = lead.sales_id;
-      const status = workflow.STAGES[lead.stage]?.closed ? "closed" : "open";
-      if (!canSee({ kind, status, owner_id: owner }, me)) throw fail(403, owner ? `${lead.sales_name} handles this enquiry` : "This enquiry is closed");
-    } else throw fail(404, "Lead not found");
-    return { kind, id, lead, owner };
-  };
+  const target = (req, me, kind = req.params.kind) => findLead(kind, req.params.id, me);
 
   app.get("/api/leads", route(async (req, me) => ({ leads: await loadLeads(me), scope: me.salesScope, people: await people(), sources: SOURCES, lostReasons: LOST_REASONS, capabilityReasons: CAPABILITY_REASONS, capabilityGaps: CAPABILITY_GAPS, today: labToday() })));
 
@@ -368,7 +384,7 @@ const leadsAPIs = (app) => {
   // Correct a manual lead
   app.put("/api/leads/manual/:id", route(async (req, me) => {
     const { lead } = await target(req, me, "manual");
-    const row = leadFields(req.body || {});
+    const row = leadFields(req.body || {}, lead.source);
     await query("UPDATE sales_leads SET ? WHERE id = ?", [row, lead.id]);
     const changed = Object.keys(row).filter((k) => (row[k] || "") !== (lead[k] || ""));
     if (changed.length) await logManual(lead.id, "edited", me.user.id, changed.map((k) => k.replace(/_/g, " ")).join(", "));
@@ -380,6 +396,7 @@ const leadsAPIs = (app) => {
     const { lead } = await target(req, me, "manual");
     if (!me.isAdmin && lead.created_by !== me.user.id) throw fail(403, "Only the person who added the lead, or Administration, can delete it");
     await query("UPDATE sales_leads SET deleted_at = NOW(), deleted_by = ? WHERE id = ?", [me.user.id, lead.id]);
+    await query("UPDATE bea_quotations_table SET lead_kind = NULL, lead_id = NULL WHERE lead_kind = 'manual' AND lead_id = ?", [lead.id]);
     await logManual(lead.id, "deleted", me.user.id);
     return { success: true };
   }));
@@ -420,4 +437,4 @@ const leadsAPIs = (app) => {
   }));
 };
 
-module.exports = { leadsAPIs, similarLeads };
+module.exports = { leadsAPIs, similarLeads, findLead, openLeadsOf, MENU_KEY };

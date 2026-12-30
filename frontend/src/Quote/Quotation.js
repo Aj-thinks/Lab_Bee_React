@@ -27,6 +27,10 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
+  Alert,
+  FormControlLabel,
+  Radio,
+  RadioGroup,
 } from "@mui/material";
 // LoadingButton removed - using manual implementation instead
 import axios from "axios";
@@ -135,6 +139,8 @@ export default function Quotation() {
   // Opened from an enquiry's draft quote: /quotation?rfq=12
   const [searchParams] = useSearchParams();
   const rfqId = !id ? parseInt(searchParams.get("rfq")) || null : null;
+  // Opened from a lead: /quotation?lead=manual-12 (or email-12)
+  const leadKey = !id && !rfqId ? searchParams.get("lead") : null;
   const [rfqRef, setRfqRef] = useState(""); // RFQ/DDMMYYYY/NN, from the draft quote
 
   const [companyIdList, setCompanyIdList] = useState([]);
@@ -264,6 +270,35 @@ export default function Quotation() {
       .catch(() => toast.error("Couldn't load the draft quote"));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rfqId]);
+
+  // Pre-fill a new quotation with the customer of the lead it is made for
+  useEffect(() => {
+    if (!leadKey) return;
+    const plain = (s) => String(s || "").trim().toLowerCase();
+    Promise.all([axios.get(`${serverBaseAddress}/api/leads`), axios.get(`${serverBaseAddress}/api/getCompanyIdList`)])
+      .then(async ([leads, companies]) => {
+        const lead = leads.data.leads.find((l) => l.key === leadKey);
+        if (!lead) {
+          toast.error("This lead was not found. Go back to Leads & Follow-ups and open it again.");
+          return;
+        }
+        const known = lead.company && companies.data.find((c) => plain(c.company_name) === plain(lead.company));
+        const m = known ? (await axios.get(`${serverBaseAddress}/api/getCompanyDetails/` + known.company_id)).data[0] || {} : {};
+        if (known) {
+          setSelectedCompanyId(known.company_id);
+          setCustomerId(m.company_id || "");
+          setToCompanyAddress(m.company_address || "");
+          setCustomerreferance(m.customer_referance || "");
+        }
+        setCompanyName(m.company_name || lead.company || "");
+        setKindAttention(lead.person || m.contact_person || "");
+        setCustomerEmail(lead.email || m.customer_email || "");
+        setCustomerContactNumber(lead.phone || m.customer_contact_number || "");
+        if (lead.requirement) setProjectName(lead.requirement.split("\n")[0].slice(0, 200));
+        toast.info(known ? "Customer filled in from the lead." : "This customer is not in the customer list yet: add it in Quotation Essentials, or choose the company here.", { autoClose: 7000, toastId: "lead-customer" });
+      })
+      .catch((err) => toast.error(err.response?.data?.error || "Couldn't load the lead"));
+  }, [leadKey]);
 
   // To prefill the primary company details on selecting company name:
   const prefillTextFields = (selectedCompanyId) => {
@@ -528,7 +563,7 @@ export default function Quotation() {
   };
 
   // To submit the data and store it in a database:
-  const handleSubmitETQuotation = async (e, { blankLinesOk = false } = {}) => {
+  const handleSubmitETQuotation = async (e, { blankLinesOk = false, followUp = leadKey } = {}) => {
     e?.preventDefault();
     setIsSubmitting(true);
 
@@ -596,8 +631,24 @@ export default function Quotation() {
       return;
     }
 
+    // The customer may have an open lead already: ask where the follow-up belongs
+    // (followUp: a lead's key, or "new"). The quotation is saved also when this can't be read.
+    if (!editId && !rfqId && !followUp) {
+      const { data: found } = await axios
+        .get(`${serverBaseAddress}/api/quotations/open-leads`, { params: { company: companyName, email: customerEmail, phone: customerContactNumber } })
+        .catch(() => ({ data: null }));
+      if (found?.leads?.length || found?.others?.length) {
+        setOpenLeads(found);
+        setChosenLead(found.leads[0]?.key || "new");
+        setIsSubmitting(false);
+        return;
+      }
+    }
+
     try {
       const formData = {
+        leadKey: followUp && followUp !== "new" ? followUp : undefined,
+        enquiryId: rfqId || undefined,
         quotationIdString,
         companyName,
         toCompanyAddress,
@@ -638,7 +689,10 @@ export default function Quotation() {
       }
 
       if (response.status === 200) {
-        toast.success(editId ? "Changes Saved" : "Quotation Added");
+        const saved = response.data?.follow_up;
+        toast.success(editId ? "Changes Saved" : `Quotation Added${saved?.next ? `. Follow-up on ${moment(saved.next).format("DD MMM YYYY")}` : saved?.key ? " and linked to the lead" : ""}`);
+        if (saved?.error) toast.warning(`Quotation saved, but its follow-up was not: ${saved.error}`);
+        if (saved) window.dispatchEvent(new Event("leads-changed")); // the badge on the menu
         // Made from an enquiry's draft: link the quotation to the enquiry, then offer the next steps
         if (rfqId && !editId && response.quotationId) {
           await axios
@@ -674,7 +728,8 @@ export default function Quotation() {
 
     // Delay navigation to allow toast to display
     setTimeout(() => {
-      navigate(-1); // Go back to previous page maintaining state
+      if (leadKey) navigate(`/sales_leads?open=${leadKey}`, { replace: true });
+      else navigate(-1); // Go back to previous page maintaining state
     }, 1500);
   };
 
@@ -829,6 +884,8 @@ export default function Quotation() {
   // After saving a quotation made from an enquiry: download it, then mark the enquiry "Quote sent"
   const [enquiryNext, setEnquiryNext] = useState(null); // {quotationId, dbId, value, followup}
   const [blankLines, setBlankLines] = useState(null); // tests without a price, asked about before saving
+  const [openLeads, setOpenLeads] = useState(null); // {leads, others} of this customer, asked about before saving
+  const [chosenLead, setChosenLead] = useState("new");
   const [pdfId, setPdfId] = useState(null);
   const [markingSent, setMarkingSent] = useState(false);
   const nextWorkingDay = (days) => {
@@ -844,6 +901,7 @@ export default function Quotation() {
     setEnquiryNext(null);
     // Back to the enquiry itself: the list drops ?open= from its address, so "back" alone lands on the bare list
     if (searchParams.get("from") === "inbox") navigate(`/rfq_inbox?open=${rfqId}`, { replace: true });
+    else if (searchParams.get("from") === "leads") navigate(`/sales_leads?open=email-${rfqId}`, { replace: true });
     else navigate(-1);
   };
   const markQuoteSent = async () => {
@@ -1752,6 +1810,50 @@ export default function Quotation() {
               </Button>
               <Button variant="contained" onClick={() => setBlankLines(null)}>
                 Go back
+              </Button>
+            </DialogActions>
+          </Dialog>
+
+          {/* The customer has an open lead: which follow-up does the quotation belong to? */}
+          <Dialog open={!!openLeads} onClose={() => setOpenLeads(null)} maxWidth="sm" fullWidth>
+            <DialogTitle>Follow-up of this quotation</DialogTitle>
+            <DialogContent dividers sx={{ textAlign: "left" }}>
+              {openLeads?.others?.length > 0 && (
+                <Alert severity="info" sx={{ mb: 1 }}>
+                  {openLeads.others.join(", ")} already follow{openLeads.others.length === 1 ? "s" : ""} up this customer. Talk to them first.
+                </Alert>
+              )}
+              {openLeads?.leads?.length > 0 && <Typography variant="body2">This customer already has an open lead. Is the quotation for it?</Typography>}
+              <RadioGroup value={chosenLead} onChange={(e) => setChosenLead(e.target.value)}>
+                {openLeads?.leads?.map((l) => (
+                  <FormControlLabel
+                    key={l.key}
+                    value={l.key}
+                    control={<Radio size="small" />}
+                    label={
+                      <Typography variant="body2">
+                        <b>{l.reference || l.source}</b>, {moment(l.received).format("DD MMM YYYY")}
+                        {l.owner_name ? `, ${l.owner_name}` : ""}
+                        {l.requirement ? `: ${l.requirement.slice(0, 120)}` : ""}
+                      </Typography>
+                    }
+                  />
+                ))}
+                <FormControlLabel value="new" control={<Radio size="small" />} label={<Typography variant="body2">No, start a new follow-up for me</Typography>} />
+              </RadioGroup>
+            </DialogContent>
+            <DialogActions>
+              <Button color="inherit" onClick={() => setOpenLeads(null)}>
+                Go back
+              </Button>
+              <Button
+                variant="contained"
+                onClick={() => {
+                  setOpenLeads(null);
+                  handleSubmitETQuotation(null, { blankLinesOk: true, followUp: chosenLead });
+                }}
+              >
+                Save quotation
               </Button>
             </DialogActions>
           </Dialog>

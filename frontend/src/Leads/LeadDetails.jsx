@@ -27,7 +27,8 @@ import CloseIcon from "@mui/icons-material/Close";
 import { rupees } from "../test_feasibility_automation/rfqInboxHelpers";
 import { StageChip } from "../test_feasibility_automation/stageColors";
 import reasonItems from "../common/reasonItems";
-import { HEADING, LEADS_API, METHODS, dateText, errorOf, isFree, nameOf, stageLabel, stageOf, today, workingDay } from "./leadHelpers";
+import LeadQuotations from "./LeadQuotations";
+import { HEADING, LEADS_API, METHODS, dateText, errorOf, isFree, lastQuote, nameOf, stageLabel, stageOf, today, workingDay } from "./leadHelpers";
 
 const EVENTS = {
   created: () => "Lead received",
@@ -37,6 +38,8 @@ const EVENTS = {
   reply_sent: () => "Reply sent to the customer",
   quote_requested: () => "Customer asked for a quote",
   quote_sent: (d) => `Quote sent${d.quotation_ref ? `: ${d.quotation_ref}` : ""}${d.quote_value != null ? `, ${rupees(d.quote_value)}` : ""}`,
+  quotation_saved: (d) => `Quotation ${d.quotation_ref || ""}${d.quote_value != null ? `, ${rupees(d.quote_value)}` : ""}`,
+  quotation_removed: (d) => `Quotation ${d.quotation_ref || ""} taken off`,
   thank_you: () => "Thank-you email",
   note: () => "Note",
   won: (d) => `Converted${d.won_value != null ? `, ${rupees(d.won_value)}` : ""}`,
@@ -75,7 +78,7 @@ const Info = ({ label, children }) => (
 );
 
 /** One lead: details, log a follow-up or the result, and everything that happened. */
-export default function LeadDetails({ lead, people, lostReasons, capabilityReasons, capabilityGaps, userId, isAdmin, canOpenEnquiry, onClose, onChanged, onEdit }) {
+export default function LeadDetails({ lead, people, lostReasons, capabilityReasons, capabilityGaps, userId, isAdmin, canOpenEnquiry, canQuote, onClose, onChanged, onEdit }) {
   const [events, setEvents] = useState([]);
   const [action, setAction] = useState("followup");
   const [form, setForm] = useState(emptyForm);
@@ -119,6 +122,13 @@ export default function LeadDetails({ lead, people, lostReasons, capabilityReaso
       })
       .catch((err) => toast.error(errorOf(err, "Could not save")))
       .finally(() => setBusy(false));
+  };
+
+  // Converted: the order value starts as the value of the last quotation
+  const quote = lastQuote(lead);
+  const choose = (v) => {
+    setAction(v);
+    if (v === "won" && quote) setForm((f) => ({ ...f, won_value: f.won_value === "" ? quote.value : f.won_value }));
   };
 
   const SAVED = { followup: "Follow-up saved", won: "Marked as converted", lost: "Marked as not converted", not_enquiry: "Removed from the leads", reopen: "Lead reopened" };
@@ -183,11 +193,24 @@ export default function LeadDetails({ lead, people, lostReasons, capabilityReaso
           </Grid>
         </Grid>
 
+        {canQuote && (
+          <>
+            <Divider sx={{ my: 2 }} />
+            <LeadQuotations
+              lead={lead}
+              onChanged={() => {
+                loadHistory();
+                onChanged();
+              }}
+            />
+          </>
+        )}
+
         <Divider sx={{ my: 2 }} />
 
         {open ? (
           <Stack spacing={1.5}>
-            <ToggleButtonGroup exclusive size="small" color="primary" value={action} onChange={(_, v) => v && setAction(v)} sx={{ flexWrap: "wrap" }}>
+            <ToggleButtonGroup exclusive size="small" color="primary" value={action} onChange={(_, v) => v && choose(v)} sx={{ flexWrap: "wrap" }}>
               <ToggleButton value="followup">Log follow-up</ToggleButton>
               <ToggleButton value="won" color="success">
                 Converted
@@ -237,7 +260,7 @@ export default function LeadDetails({ lead, people, lostReasons, capabilityReaso
               )}
               {action === "won" && (
                 <Grid item xs={12} sm={6}>
-                  <TextField type="number" label="Order value (₹), if known" {...field("won_value")} inputProps={{ min: 0 }} />
+                  <TextField type="number" label="Order value (₹), if known" {...field("won_value")} inputProps={{ min: 0 }} helperText={quote ? `Quoted: ${rupees(quote.value)} (${quote.number})` : ""} />
                 </Grid>
               )}
               {action === "lost" && (

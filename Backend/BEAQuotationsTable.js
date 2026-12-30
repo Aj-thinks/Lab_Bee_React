@@ -4,6 +4,8 @@ const { db } = require("./db");
 const moment = require("moment");
 const { accessOf, salesPeople } = require("./access/accessControl");
 const { notify } = require("./FeasibilityAutomation/enquiry/notify");
+const quoteLinks = require("./leads/quoteLinks");
+const { findLead, openLeadsOf, MENU_KEY: LEADS_MENU } = require("./leads/LeadsAPI");
 
 // Whose quotation it is: the user's id. Quotations from before the id was kept, whose
 // name fits no user or more than one, are matched by the name in "Quote Given By".
@@ -68,7 +70,8 @@ const guarded = (fn) => async (req, res) => {
   try {
     await fn(req, res);
   } catch (err) {
-    console.error("Quotation API error:", err);
+    if (!err.status) console.error("Quotation API error:", err);
+    if (!res.headersSent && err.status) return res.status(err.status).json({ error: err.message });
     if (!res.headersSent) res.status(500).json({ error: "Something went wrong with the quotation. Try again." });
   }
 };
@@ -192,6 +195,7 @@ async function logChanges(q, quotation, actionType, changes, me) {
 
 function mainQuotationsTableAPIs(app) {
   creatorColumnReady = ensureCreatorColumn().catch((err) => console.error("Could not add bea_quotations_table.quote_created_by_id:", err));
+  quoteLinks.ensureColumns().catch((err) => console.error("Could not link quotations and leads:", err));
   ensureDeletedTable().catch((err) => console.error("Could not create bea_quotations_deleted:", err));
   ensureChangelogTable().catch((err) => console.error("Could not create bea_quotations_changelog:", err));
   const rolesToNotify = JSON.parse(process.env.USERS_TO_BE_NOTIFY_ABOUT_QUOTATION);
@@ -216,6 +220,80 @@ function mainQuotationsTableAPIs(app) {
 
   ///////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+  // ---- The lead a quotation belongs to (leads/quoteLinks.js) ----
+
+  const leadUser = (me) => {
+    if (!me.menus.includes(LEADS_MENU)) throw Object.assign(new Error("You don't have access to Leads & Follow-ups"), { status: 403 });
+  };
+  const leadOf = (key, me) => {
+    leadUser(me);
+    const [kind, id] = String(key || "").split("-");
+    return findLead(kind, id, me);
+  };
+
+  // After a new quotation is saved: put it under its lead, or start a follow-up for it.
+  // enquiryId: made from an enquiry's draft (the page then links it to the enquiry itself).
+  // The quotation is saved already, so a problem here is only told ({error}).
+  const followUpOf = async (quotationId, { leadKey, enquiryId }, me) => {
+    if (enquiryId) return null;
+    try {
+      const [[quotation]] = await db.promise().query("SELECT * FROM bea_quotations_table WHERE id = ?", [quotationId]);
+      if (!leadKey) return { created: true, ...(await quoteLinks.leadForQuote(quotation, me)) };
+      const { kind, id } = await leadOf(leadKey, me);
+      await quoteLinks.linkQuote(quotation, kind, id, me, { isNew: true });
+      return { key: leadKey };
+    } catch (err) {
+      if (!err.status) console.error("Quotation follow-up failed:", err);
+      return { error: err.status ? err.message : "The follow-up could not be saved" };
+    }
+  };
+
+  // Before saving: does this customer have an open lead already?
+  app.get("/api/quotations/open-leads", guarded(async (req, res) => {
+    const me = await quoteUser(req, res);
+    if (!me) return;
+    if (!me.menus.includes(LEADS_MENU)) return res.json({ leads: [], others: [] });
+    const { company, email, phone } = req.query;
+    res.json(await openLeadsOf({ company_name: company, email, phone }, me));
+  }));
+
+  // Quotations that can be linked to a lead by hand: without one, those of the customer first
+  app.get("/api/quotations/without-lead", guarded(async (req, res) => {
+    const me = await quoteUser(req, res);
+    if (!me) return;
+    const like = `%${String(req.query.q || "").trim().slice(0, 100)}%`;
+    const own = ownQuotes(me);
+    const [rows] = await db.promise().query(
+      `SELECT id, quotation_ids, company_name, total_amount, DATE_FORMAT(quote_given_date, '%Y-%m-%d') AS date FROM bea_quotations_table
+       WHERE (lead_kind IS NULL OR (lead_kind = 'manual' AND EXISTS (SELECT 1 FROM sales_leads l WHERE l.id = bea_quotations_table.lead_id AND l.source = ? AND l.status = 'open')))
+         AND NOT (lead_kind <=> ? AND lead_id <=> ?) AND (quotation_ids LIKE ? OR company_name LIKE ?)${own.sql}
+       ORDER BY LOWER(TRIM(company_name)) = LOWER(TRIM(?)) DESC, quote_given_date DESC, id DESC LIMIT 30`,
+      [quoteLinks.QUOTE_SOURCE, ...String(req.query.lead || "-").split("-").slice(0, 2), like, like, ...own.params, String(req.query.company || "")],
+    );
+    res.json(rows);
+  }));
+
+  // Link a quotation to a lead ({lead: "manual-12"}), or take it off ({lead: null})
+  app.put("/api/quotations/:id/lead", guarded(async (req, res) => {
+    const me = await quoteUser(req, res);
+    if (!me) return;
+    leadUser(me);
+    const quotation = await openQuotation(req.params.id, me, res);
+    if (!quotation) return;
+    if (!req.body?.lead) {
+      if (quotation.lead_kind) await leadOf(`${quotation.lead_kind}-${quotation.lead_id}`, me);
+      await quoteLinks.unlinkQuote(quotation, me);
+      return res.json({ success: true });
+    }
+    const { kind, id } = await leadOf(req.body.lead, me);
+    if (quotation.lead_kind && !(quotation.lead_kind === kind && quotation.lead_id === id)) {
+      const [[lead]] = await db.promise().query("SELECT source FROM sales_leads WHERE id = ? AND ? = 'manual'", [quotation.lead_id, quotation.lead_kind]);
+      if (lead?.source !== quoteLinks.QUOTE_SOURCE) return res.status(409).json({ error: "This quotation is linked to another lead already" });
+    }
+    await quoteLinks.linkQuote(quotation, kind, id, me);
+    res.json({ success: true });
+  }));
+
   // To store the table data in the 'bea_quotations_table' table:
   app.post("/api/quotation", guarded(async (req, res) => {
     const me = await quoteUser(req, res);
@@ -236,6 +314,8 @@ function mainQuotationsTableAPIs(app) {
       taxableAmount,
       totalAmountWords,
       tableData,
+      leadKey,
+      enquiryId,
     } = req.body;
     // "Quote Given By" and the notification sender: the logged-in user
     const quotationCreatedBy = me.user.name;
@@ -288,7 +368,7 @@ function mainQuotationsTableAPIs(app) {
 
         tellAboutQuote(`New Quotation: ${quotationIdString} created, by ${loggedInUser}`, loggedInUser, "new_quote_created_notification", me.user.id);
 
-        return res.status(200).json(result);
+        followUpOf(result.insertId, { leadKey, enquiryId }, me).then((follow_up) => res.status(200).json({ ...result, follow_up }));
       }
     );
   }));
@@ -455,6 +535,7 @@ function mainQuotationsTableAPIs(app) {
         );
 
         tellAboutQuote(`Quotation: ${quotationIdString} updated, by ${loggedInUser}`, loggedInUser, "quote_update_notification", savedRow.quote_created_by_id);
+        quoteLinks.quoteChanged(savedRow, { quotation_ids: quotationIdString, total_amount: taxableAmount }).catch((err) => console.error("Enquiry of the quotation not updated:", err));
 
         return res.status(200).json(result);
       }
@@ -526,7 +607,7 @@ function mainQuotationsTableAPIs(app) {
       const like = `%${text}%`;
       const own = ownQuotes(me);
       const [quotes] = await db.promise().query(
-        `SELECT * FROM bea_quotations_table
+        `SELECT bea_quotations_table.*, ${quoteLinks.LEAD_STATUS} AS lead_status FROM bea_quotations_table
          WHERE quote_given_date BETWEEN ? AND ?
            ${text ? "AND (quotation_ids LIKE ? OR company_name LIKE ? OR quote_category LIKE ? OR quote_created_by LIKE ? OR project_name LIKE ? OR kind_attention LIKE ?)" : ""}${own.sql}
          ORDER BY quote_given_date, id`,
@@ -553,8 +634,8 @@ function mainQuotationsTableAPIs(app) {
             ...(t && typeof t === "object" ? t : { value: t }),
           }),
         );
-        const { tests: _tests, quote_created_by_id: _creator, ...rest } = q;
-        return { ...rest, test_lines: tests.length };
+        const { tests: _tests, quote_created_by_id: _creator, lead_kind: _kind, lead_id: _lead, lead_status, ...rest } = q;
+        return { ...rest, result: { open: "Open", won: "Converted", lost: "Not converted" }[lead_status] || "", test_lines: tests.length };
       });
 
       await sendWorkbook(res, `Quotations ${from} to ${to}.xlsx`, [
@@ -593,7 +674,7 @@ function mainQuotationsTableAPIs(app) {
     }
 
     const quotesList = `SELECT 
-                                id, quotation_ids, company_name, DATE_FORMAT(quote_given_date, '%Y-%m-%d') AS formatted_quote_given_date, quote_category, quote_created_by 
+                                id, quotation_ids, company_name, DATE_FORMAT(quote_given_date, '%Y-%m-%d') AS formatted_quote_given_date, quote_category, quote_created_by, ${quoteLinks.LEAD_COLUMNS}
                             FROM 
                                 bea_quotations_table
                             WHERE 
@@ -713,7 +794,7 @@ function mainQuotationsTableAPIs(app) {
 
     const getQTColumns = `
                             SELECT
-                                id, quotation_ids, company_name, DATE_FORMAT(quote_given_date, '%Y-%m-%d') AS formatted_quote_given_date, quote_category, quote_created_by
+                                id, quotation_ids, company_name, DATE_FORMAT(quote_given_date, '%Y-%m-%d') AS formatted_quote_given_date, quote_category, quote_created_by, ${quoteLinks.LEAD_COLUMNS}
                             FROM
                                 bea_quotations_table
                             WHERE

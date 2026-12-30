@@ -272,7 +272,7 @@ const ACTIONS = {
     label: "Quote sent",
     from: ["quote"],
     who: "stage",
-    run: ({ user, body }) => {
+    run: ({ request, user, body }) => {
       const quotationRef = required(body.quotation_ref, "Quotation number");
       const value = body.quote_value === "" || body.quote_value == null ? null : Number(body.quote_value);
       if (value != null && !(value >= 0)) throw fail(400, "Quote value must be a number");
@@ -282,6 +282,8 @@ const ACTIONS = {
         set: { owner_id: user.id, quotation_ref: quotationRef, quote_value: value, next_followup_at: next },
         note: text(body.note),
         data: { quotation_ref: quotationRef, quote_value: value, next_followup_at: next },
+        // loaded here: quoteLinks uses this file
+        after: () => require("../../leads/quoteLinks").linkToEnquiry(quotationRef, request.id, user.id),
       };
     },
   },

@@ -117,9 +117,10 @@ async function getDraft(requestId) {
 }
 
 // The quotation saved from the draft in the Quotation page
-async function linkQuotation(requestId, quotationIds, value) {
+async function linkQuotation(requestId, quotationIds, value, userId = null) {
   await query("UPDATE rfq_quote_drafts SET status = 'used', quotation_ids = ? WHERE request_id = ?", [quotationIds, requestId]);
   await query("UPDATE feasibility_requests SET quotation_ref = ?, quote_value = ? WHERE id = ?", [quotationIds, value ?? null, requestId]);
+  await require("../../leads/quoteLinks").linkToEnquiry(quotationIds, requestId, userId);
 }
 
 module.exports = { buildDraft, getDraft, linkQuotation, customerFor, draftSummary };

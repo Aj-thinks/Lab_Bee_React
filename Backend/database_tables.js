@@ -170,7 +170,10 @@ function createBEAQuotationsTable() {
             total_taxable_amount_in_words VARCHAR(1000),
             quote_created_by VARCHAR(255),
             quote_created_by_id INT DEFAULT NULL,
-            PRIMARY KEY (id)
+            lead_kind VARCHAR(10) DEFAULT NULL,
+            lead_id INT DEFAULT NULL,
+            PRIMARY KEY (id),
+            KEY idx_quotation_lead (lead_kind, lead_id)
         )`;
 
   db.query(createBEAQuotationsTablequery, function (err, result) {
