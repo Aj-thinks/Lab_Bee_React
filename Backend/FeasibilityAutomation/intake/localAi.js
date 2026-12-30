@@ -19,6 +19,13 @@ const offline = () =>
     status: 503,
   });
 const isOffline = (err) => err?.code === "AI_OFFLINE";
+// Not reachable, still loading, or switched off in the middle of an answer
+const isLost = (err) =>
+  isOffline(err) ||
+  err instanceof OpenAI.APIConnectionError ||
+  [502, 503, 504].includes(err?.status) ||
+  /^(ECONN|ETIMEDOUT|EPIPE|UND_ERR_)/.test(err?.cause?.code || err?.code || "") ||
+  (err instanceof TypeError && /terminated|fetch failed/i.test(err.message));
 
 const llm = () => new OpenAI({ baseURL: `${LLM_URL}/v1`, apiKey: "local", timeout: 10 * 60 * 1000, maxRetries: 0 });
 
@@ -34,9 +41,12 @@ const getJson = async (path, body) => {
   } catch {
     throw offline();
   }
-  if (res.status === 503) throw offline(); // still loading the model
+  if (isLost(res)) throw offline(); // e.g. still loading the model
   if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
-  return res.json();
+  const text = await res.text().catch(() => {
+    throw offline(); // cut off in the middle
+  });
+  return JSON.parse(text);
 };
 
 // Model name and context size the server was started with (-c)
@@ -73,7 +83,7 @@ const askJson = async ({ model, system, user, schema, name = "answer", maxTokens
       response_format: { type: "json_schema", json_schema: { name, schema, strict: true } },
     });
   } catch (err) {
-    if (err instanceof OpenAI.APIConnectionError || err?.status === 503) throw offline();
+    if (isLost(err)) throw offline();
     throw err;
   }
   const choice = response.choices?.[0];
@@ -124,4 +134,4 @@ const localMessages = (feature) => {
   };
 };
 
-module.exports = { isLocalAi, isOffline, serverInfo, countTokens, withSchema, askJson, localMessages, SAFETY_TOKENS };
+module.exports = { isLocalAi, isOffline, isLost, serverInfo, countTokens, withSchema, askJson, localMessages, SAFETY_TOKENS };

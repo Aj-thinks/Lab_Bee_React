@@ -12,7 +12,7 @@
 
 const OpenAI = require("openai");
 const { accessOf } = require("../access/accessControl");
-const { serverInfo } = require("../FeasibilityAutomation/intake/localAi");
+const { serverInfo, isLost } = require("../FeasibilityAutomation/intake/localAi");
 const store = require("./chatStore");
 
 const LLM_URL = String(process.env.LOCAL_LLM_URL || "http://127.0.0.1:8081").replace(/\/+$/, "");
@@ -169,7 +169,7 @@ async function chat(req, res) {
       if (stop.signal.aborted) result = "stopped";
       else {
         result = "failed";
-        const offline = err.status === 503 || err instanceof OpenAI.APIConnectionError;
+        const offline = isLost(err);
         if (offline) known.info = null;
         error = offline ? OFFLINE : "The answer stopped because of a problem with the model. Please try again.";
         console.error("Ask Lab Bee: no answer:", err.message);

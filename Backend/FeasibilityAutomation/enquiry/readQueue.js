@@ -2,7 +2,7 @@
 // time, so they are ready when a tester opens the enquiry. Nobody has to start it.
 //
 // Confidential enquiries are skipped until staff release them. When the AI computer is
-// off, the enquiry is tried again later; "Read with AI" in the enquiry always works too.
+// off, the enquiry is tried again every 15 minutes until it is back, however long that takes; "Read with AI" in the enquiry always works too.
 
 const { db } = require("../../db");
 const { isOffline } = require("../intake/localAi");
@@ -10,7 +10,6 @@ const { isOffline } = require("../intake/localAi");
 const query = (sql, params) => db.promise().query(sql, params).then(([rows]) => rows);
 
 const RETRY_MINUTES = 15;
-const MAX_TRIES = 48; // half a day
 
 const waiting = new Map(); // request id -> how often it was tried
 let running = false;
@@ -32,7 +31,7 @@ async function run() {
     try {
       await readOne(id);
     } catch (err) {
-      if (isOffline(err) && tries < MAX_TRIES) {
+      if (isOffline(err)) {
         if (!tries) console.error(`[tests] enquiry ${id}: the AI is off, trying again every ${RETRY_MINUTES} min`);
         setTimeout(() => readSoon(id, tries + 1), RETRY_MINUTES * 60 * 1000).unref();
       } else console.error(`[tests] enquiry ${id} not read:`, err.message);

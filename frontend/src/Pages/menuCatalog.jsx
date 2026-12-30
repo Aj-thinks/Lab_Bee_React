@@ -365,10 +365,10 @@ export const fullLabel = (item) => {
 };
 
 // Items left out of the side menu for now. Only these items: the others of the same group
-// still show. Access rules are kept, and the page still opens by its address and by the
-// Dashboard button on the Enquiries page. Empty the list to show the Enquiry Dashboard.
+// still show. Access rules are kept, and the pages still open by their address (the Enquiry
+// Dashboard also by the button on the Enquiries page). Take a key out to show its item again.
 // (Enquiries itself is back since 2026-12-29.)
-const HIDDEN_MENU_ITEMS = ["rfq_dashboard"];
+const HIDDEN_MENU_ITEMS = ["rfq_dashboard", "marketing"];
 
 // Groups with the items this user may open, the department's own group first
 export function visibleMenu(access) {
