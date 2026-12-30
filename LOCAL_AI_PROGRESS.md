@@ -2,6 +2,8 @@
 
 > **Update 14 Dec 2026:** Claude is no longer used. Lab Bee reads emails with the local AI on the GPU PC. See [LOCAL_LLM_LAPTOP_GUIDE.md](LOCAL_LLM_LAPTOP_GUIDE.md), "Lab Bee uses only the local AI". The parts below about the Claude key, cost and credits are history.
 
+> **Update 30 Dec 2026:** live Lab Bee uses the RTX 5090 PC (Qwen3.8-27B), and the enquiry emails are read on live. Current state and daily use: [LOCAL_LLM_LAPTOP_GUIDE.md](LOCAL_LLM_LAPTOP_GUIDE.md), "Live: daily use and changes". Everything below is the state of 2 Dec 2026, kept for its history; only the design in §6 is still open.
+
 **Paused on:** 2 Dec 2026  
 **Branch:** `feature/local-llm-in-server` (from `main` after PR #52)  
 **Committed:** nothing yet. Every change below is only in the working copy.  

@@ -221,12 +221,13 @@ On screen these show as **5 steps**: Received → Feasibility & reply → Quote 
 | `RFQ_FILES_DIR` | Where mail attachments and brochures are stored |
 | `EMAIL_ID`, `EMAIL_PASSWORD` | Gmail SMTP, used only by the older customer portal and the password-reset OTP, not by the enquiry flow |
 
-### 3.12 What is live and what is not (2026-12-24)
+### 3.12 What is live and what is not (2026-12-30)
 
-- **Live server:** runs `bbf05f1` (deployed 2026-12-22), which reads emails with the local AI only.
-- **The local AI for the live server** needs the SSH tunnel to the GPU PC (`LOCAL_LLM_LAPTOP_GUIDE.md`: Part 4 for the RTX 5090 PC, Part 3 for the laptop). Until then, mails on live wait unread.
-- **The Enquiries and Enquiry Dashboard menu items are hidden** (`HIDDEN_MENU_ITEMS` in `frontend/src/Pages/menuCatalog.jsx`) until the user has checked the pages.
-- **The thank-you email and the Enquiry Automation page** and the Leads & Follow-ups page are on `main`, not deployed yet. Since 2026-12-24 the app's mail access is limited to sales@ (section 5).
+- **Live server:** runs `c2aee17` (deployed 2026-12-30) with the thank-you email, the Enquiry Automation page, Leads & Follow-ups and Enquiries in the menu.
+- **The local AI is connected to live** through the SSH tunnel of the RTX 5090 PC (`LOCAL_LLM_LAPTOP_GUIDE.md`, "Live: daily use and changes"). When that PC is off, mails wait and are read later.
+- **Email reading is on** on live and off on dev. The thank-you is on "Ask before sending"; only live has `MAILBOX_SEND_ALLOWED=true` in use.
+- **Hidden in the menu:** Enquiry Dashboard and Marketing Content (`HIDDEN_MENU_ITEMS` in `frontend/src/Pages/menuCatalog.jsx`).
+- The app's mail access is limited to sales@ since 2026-12-24 (section 5).
 
 ---
 
@@ -401,7 +402,9 @@ The page is at `/enquiry_automation`, menu key `enquiry_automation`, in the Admi
 
 ### 4.11 Rollout
 
-1. **Now, on dev:** open Enquiry Automation, write the text, upload the brochures, and click **Send a test**. This works now, because Mail.Send is granted. Check the mail in Outlook and on a phone.
+**State on 2026-12-30:** steps 1 to 4 done, the three live test mails worked. Step 5, the pilot, is next: until about 2027-01-13.
+
+1. **On dev:** open Enquiry Automation, write the text, upload the brochures, and click **Send a test**. Check the mail in Outlook and on a phone.
 2. **Section 5**, so the app reaches only sales@: done 2026-12-24; reading and **Send a test** both work.
 3. **Deploy** to live with the local-AI tunnel (`LOCAL_LLM_LAPTOP_GUIDE.md` Part 4 for the RTX 5090 PC, Part 3 for the laptop). Add `MAILBOX_SEND_ALLOWED=true` to the live `.env.production`, then restart.
 4. **Live test** (`LOCAL_LLM_LAPTOP_GUIDE.md` step 24, after the full test on dev in step 21): put two staff Gmail addresses in the test list, mode **Ask before sending**. Send enquiries from them, then check the Thank-you list and the reply in Gmail.
@@ -578,10 +581,10 @@ In order. Each step is tested by the user before the next starts.
 
 | # | Step | State |
 |---|---|---|
-| 1 | **Thank-you email** (section 4) | Built 2026-12-22. Next: rollout 4.11 |
+| 1 | **Thank-you email** (section 4) | On live since 2026-12-30, pilot with "Ask before sending" (4.11) |
 | 2 | **TS1 + TS2 enquiries: feasibility per team** (6.2) | Agreed 2026-12-22, not built |
 | 3 | **Reply drafts in Lab Bee** (6.3) | Agreed 2026-12-22, not built |
-| 4 | **Enquiries relaunch**: check the pages, un-hide the menu items, close the security items in `RFQ_NEXT_STEPS.md` §4 | Waiting for the user's check |
+| 4 | **Enquiries relaunch**: check the pages, un-hide the menu items, close the security items in `RFQ_NEXT_STEPS.md` §4 | Done: in the menu on live since 2026-12-30. Left: the `.env` files are still tracked in git |
 | 5 | **Daily follow-up reminders** to the quote owner on `next_followup_at` | Not built |
 | 6 | **Classification on the server's CPU** (6.4) | Idea, agreed 2026-12-22 |
 | 7 | **Quotation Settings**: SAC/HSN, GST, validity, terms, departments list | Designed in `LOCAL_AI_PROGRESS.md` §6 |

@@ -6,6 +6,8 @@ This guide turns a PC with an NVIDIA card into an AI server and connects Lab Bee
 
 Related documents: [LOCAL_LLM_SERVER_GUIDE.md](LOCAL_LLM_SERVER_GUIDE.md) covers the small model that ran on the Lab Bee server until 28 Dec 2026 (removed), and [LOCAL_AI_PROGRESS.md](LOCAL_AI_PROGRESS.md) covers overall status.
 
+> **Status, 30 December 2026: live Lab Bee uses the AI PC** (RTX 5090, Qwen3.8-27B) through the tunnel of step 22. Steps 16 to 24 are done; the laptop is not connected. For daily checks and changes, see [Live: daily use and changes](#live-daily-use-and-changes).
+
 **Already set up?** Go to [Start it again (daily use)](#start-it-again-daily-use).
 
 **The machines.** Every step says which one to use.
@@ -973,6 +975,52 @@ Repeat tests 1, 3 and 5 of [step 21](#21-test-on-dev) on live, and click **Send*
 
 **When you finish:** mark the test enquiries as closed, and empty the test list to begin the pilot (`QUOTATION_AUTOMATION_PLAN.md` 4.11).
 
+## Live: daily use and changes
+
+How it runs since 30 December 2026:
+
+```
+Browser -> Lab Bee (SERVER, pm2 "labbee") -> 127.0.0.1:8084 ==SSH tunnel==> AI PC :8081 (labbee-llm)
+                                                             (opened by the AI PC, service labbee-tunnel)
+```
+
+The AI PC connects out to the SERVER, so live does not depend on the AI PC's office address. Only dev does (step 20).
+
+**Is it working?**
+
+| Where | Command | Should show |
+|---|---|---|
+| SERVER | `labbee-ai status` | `pc (port 8084): online` and `LOCAL_LLM_URL=http://127.0.0.1:8084` |
+| AI PC | `systemctl is-active labbee-llm labbee-tunnel` | `active` twice |
+| AI PC | `systemctl is-enabled labbee-llm labbee-tunnel` | `enabled` twice, so both start with the PC |
+| Lab Bee | Enquiry Automation > Email reading | "Last check" is `success` |
+
+**What happens when the AI PC is off** (tested 30 December with a stand-in AI: off, loading, dropped, cut off in the middle of an answer):
+
+| Feature | Behaviour |
+|---|---|
+| Lab Bee itself | Keeps running; all other pages work |
+| Ask Lab Bee | Shows Offline; old chats still open |
+| Emails | Wait without using up their attempts; read when the AI is back, 10 waiting mails per check |
+| Tests of an enquiry | Tried again every 15 minutes until the AI is back; staff can enter them by hand |
+| Draft quotation | Still made, with a note that the AI could not read the values |
+| Breakdown documents | Kept; the form is filled in by hand |
+
+**Changes**
+
+| You want to | Do this |
+|---|---|
+| Update Lab Bee | Deploy as usual; the tunnel is not affected |
+| Change the model | On the AI PC: `~/llm/use-model.sh` (step 19); the tunnel stays |
+| Pause the connection | On the AI PC: `sudo systemctl stop labbee-tunnel` (`start` to go on) |
+| Move Lab Bee to another server | Step 12 on the new server; connect once by hand from the AI PC (step 22d) and check the new server's fingerprint; change the address in `/etc/systemd/system/labbee-tunnel.service`; `sudo systemctl daemon-reload && sudo systemctl restart labbee-tunnel`; then step 23 on the new server |
+| Stop reading emails | Lab Bee: Enquiry Automation > Email reading, switch off, Save |
+
+**Good to know from the first day**
+- As long as nobody has saved the Enquiry Automation page, live follows `EMAIL_INTAKE_ENABLED` in `.env.production`. It was `true`, so live started reading as soon as the AI was connected.
+- 102 mails since 23 December were waiting at that moment. They get no thank-you, because only mails received after it was switched on do.
+- In step 12, a key set in a shell variable needs quotes (`KEY='ssh-ed25519 AAAA... name'`). Without them the key is saved empty and the AI PC gets `Permission denied (publickey)`.
+
 ---
 
 # Reference
@@ -992,12 +1040,14 @@ No customer text goes to Claude any more. The setting is `AI_PROVIDER` in the ba
 | Send to AI (confidential enquiries) | The same local reading, only after a person clicks it |
 | Test type and values (Tests & hours) | One test at a time. Durations, temperatures and cycles the customer did not write are removed and named in the note. |
 | Customer details, NABL scope suggestions | Same screens as before, checked by staff |
+| Breakdown documents (service reports, invoices) | Suggests values for the form. Values not written in the document are left out, and nothing is saved before Save |
+| Ask Lab Bee | Chat only; it can't see Lab Bee's records. Chats are kept 12 months and Administration can read them |
 
-**When the GPU PC is off:** new emails wait, and are read when it is back. Waiting does not use up their three attempts.
+**When the AI is off:** see the table in [Live: daily use and changes](#live-daily-use-and-changes).
 
 **Not read:** scanned PDFs, images, and old .doc/.xls files. The email's attachment notes say so.
 
-**Live site:** the local-AI version is deployed. It needs a tunnel (Part 3 or Part 4), `AI_PROVIDER=local` and `LOCAL_LLM_URL` in the server's `.env.production`. Without the tunnel, emails wait and are not read.
+**Live site:** connected to the AI PC since 30 December 2026. The server's `.env.production` has `LOCAL_LLM_URL=http://127.0.0.1:8084` and `MAILBOX_SEND_ALLOWED=true`; without `AI_PROVIDER` the default is `local`.
 
 **After the split into two steps (14 Dec 2026, compared with Claude's earlier answers):**
 
@@ -1115,7 +1165,16 @@ If the GPU PC is ever lost or stolen, run the SERVER commands straight away. The
 |---|---|
 | Steps 17 and 19 on Ubuntu (in WSL): the real CUDA 13.5 download, both scripts and the service, with a small stand-in model on the processor | Hashes right; start, chat, switching both ways, the 32,768 context and restart after a crash all work; the service is set to start with the PC; prompts are not in the log |
 | `--sleep-idle-seconds` (same release, processor, small model) | Unloads when idle, although Lab Bee's status checks go on; wakes by itself for a token count and a JSON question |
-| The tunnel service of step 22 | Created and valid; not connected to the SERVER |
+| The tunnel service of step 22 | Created and valid |
 | Step 12 settings and keys, on a real SSH server | Each key opens only its own port; every other port and any command are refused |
 | `labbee-ai`, with stand-ins for the AI and pm2 | Works, and changes nothing when the chosen AI is offline |
-| **Not tested** | The RTX 5090 itself (driver, speed, video memory), the two real models with Lab Bee, the SSH connection from the DEV PC (step 20), and the tunnel to the live SERVER |
+
+**On the real machines (24 to 30 Dec 2026):**
+
+| Tested | Result |
+|---|---|
+| RTX 5090 with Qwen3.8-27B | 86 tokens/s when nothing else uses the card. Much slower (2 tokens/s) while another job holds the video memory |
+| Dev (steps 20 and 21) | Emails, replies, confidential mails and the thank-you worked |
+| Made-up service report for TCC-1 | Read fully right in 8.5 seconds |
+| Live (steps 22 to 24) | Tunnel, `labbee-ai pc`, Ask Lab Bee, a breakdown document and the three test mails worked |
+| **Not tested or not confirmed** | Qwen4, scans and photos (can't be read), and that both services come back by themselves after a restart of the AI PC |
