@@ -244,7 +244,7 @@ function App() {
             path="chamber_run_hours"
             element={
               <ProtectedRoute>
-                <ChamberRunHours />
+                <ChamberRunHours key="ts1" />
               </ProtectedRoute>
             }
           />
@@ -252,7 +252,7 @@ function App() {
             path="ts1_jc_allocation"
             element={
               <ProtectedRoute>
-                <JCAllocation lab="ts1" />
+                <JCAllocation key="ts1" lab="ts1" />
               </ProtectedRoute>
             }
           />
@@ -260,7 +260,7 @@ function App() {
             path="ts2_jc_allocation"
             element={
               <ProtectedRoute>
-                <JCAllocation lab="ts2" />
+                <JCAllocation key="ts2" lab="ts2" />
               </ProtectedRoute>
             }
           />
@@ -489,7 +489,7 @@ function App() {
             path="emi_utilization"
             element={
               <ProtectedRoute>
-                <ChamberRunHours lab="TS2" />
+                <ChamberRunHours key="ts2" lab="TS2" />
               </ProtectedRoute>
             }
           />

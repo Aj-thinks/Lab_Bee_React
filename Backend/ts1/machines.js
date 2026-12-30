@@ -12,6 +12,7 @@ const { accessOf } = require("../access/accessControl");
 const query = (sql, params) => db.promise().query(sql, params).then(([rows]) => rows);
 const HOUR = 3600 * 1000;
 const round = (n, d = 1) => Math.round(n * 10 ** d) / 10 ** d;
+const roundPercent = (n) => round(n, n < 1 ? 2 : 1); // 0.06% is not 0.1%
 
 // Without case, punctuation and leading zeros
 const keyOf = (s) =>
@@ -19,16 +20,31 @@ const keyOf = (s) =>
     .toLowerCase()
     .replace(/(^|\D)0+(?=\d)/g, "$1")
     .replace(/[^a-z0-9]+/g, "");
+// Measuring instruments and accessories, as named in Chamber Calibration ("ACCELEROMETER SENSOR",
+// "100 LPM (RAIN CHAMBER)") and Chamber Specs ("IP1X TO 4X PROBES")
+const INSTRUMENT =
+  /\b(probes?|gau?ges?|scales?|tapes?|sensors?|callipers?|calipers?|\w*meters?|nozzles?|timers?|sieves?|controllers?|collectors?|stop\s?watch(es)?|lpm|data\s?loggers?|thermocouples?|weights?|weighing)\b/i;
 const isTestSetup = (name) => /^\s*test[\s_-]*setup\b/i.test(String(name || ""));
 
 /**
- * specs: rows of ts1_chamber_spec. Gives { machines, of(text), ofCalibration(row) }:
- * machines are { key, name, listed, active }; of("VIB-1 & VIB-2") gives both shakers. A name
+ * specs: rows of ts1_chamber_spec; calibration: rows of chamber_calibration (chamber_id,
+ * chamber_name), to know the instruments. Gives { machines, of(text), ofCalibration(row) }:
+ * machines are { key, name, listed, active, instrument }; of("VIB-1 & VIB-2") gives both shakers. A name
  * that is not in Chamber Specs gives a machine of its own with listed: false; a test setup
  * gives none.
  */
-function machineFinder(specs) {
-  const machines = specs.map((s) => ({ key: `spec-${s.id}`, name: s.chamber_id || s.chamber_name, listed: true, active: s.is_active !== 0 }));
+function machineFinder(specs, calibration = []) {
+  const machines = specs.map((s) => ({
+    key: `spec-${s.id}`,
+    name: s.chamber_id || s.chamber_name,
+    detail: s.chamber_name || "",
+    names: [s.chamber_id, s.chamber_name, ...String(s.aliases || "").split(",")].map((x) => String(x || "").trim()).filter(Boolean),
+    listed: true,
+    active: s.is_active !== 0,
+    instrument: INSTRUMENT.test(`${s.chamber_id || ""} ${s.chamber_name || ""}`),
+  }));
+  // in Chamber Calibration but not a chamber of Chamber Specs: an instrument
+  const calibrated = new Set(calibration.flatMap((c) => [c.chamber_id, c.chamber_name]).map(keyOf).filter(Boolean));
   const byKey = new Map();
   specs.forEach((s, i) => {
     for (const name of [s.chamber_id, s.chamber_name, ...String(s.aliases || "").split(",")]) {
@@ -44,7 +60,9 @@ function machineFinder(specs) {
     if (whole) return [whole];
     const parts = text.split(/[,;&]+|\band\b/i).flatMap((p) => (find(p) ? [p] : p.split("/")));
     const found = [...new Set(parts.map(find).filter(Boolean))];
-    return found.length ? found : [{ key: `typed-${keyOf(text)}`, name: text.trim(), listed: false, active: true }];
+    return found.length ? found : [
+      { key: `typed-${keyOf(text)}`, name: text.trim(), detail: "", listed: false, active: true, instrument: calibrated.has(keyOf(text)) || INSTRUMENT.test(text) },
+    ];
   };
   const of = (value) => {
     const text = String(value || "");
@@ -63,7 +81,11 @@ function machineFinder(specs) {
   return { machines, of, ofCalibration };
 }
 
-const loadMachines = async () => machineFinder(await query("SELECT id, chamber_id, chamber_name, aliases, is_active FROM ts1_chamber_spec ORDER BY id"));
+const loadMachines = async () =>
+  machineFinder(
+    await query("SELECT id, chamber_id, chamber_name, aliases, is_active FROM ts1_chamber_spec ORDER BY id"),
+    await query("SELECT chamber_id, chamber_name FROM chamber_calibration"),
+  );
 
 /** Hours covered by [from, to] spans (ms); time in several of them counts once */
 function coveredHours(spans) {
@@ -77,19 +99,30 @@ function coveredHours(spans) {
   return total / HOUR;
 }
 
+/** The hours typed as an actual duration: "3", "2.5 hrs", "2:30", "90 min"; 0 when there are none */
+function typedHours(value) {
+  const text = String(value ?? "").trim();
+  const clock = text.match(/^(\d+):([0-5]\d)$/);
+  if (clock) return Number(clock[1]) + Number(clock[2]) / 60;
+  const m = text.match(/^(\d+(?:\.\d+)?|\.\d+)\s*(h|hrs?|hours?|m|mins?|minutes?)?\.?$/i);
+  if (!m) return 0;
+  return /^m/i.test(m[2] || "") ? Number(m[1]) / 60 : Number(m[1]);
+}
+
 /**
- * When a test ran and its hours: the actual duration when it is given in hours, else start to
- * end. null when it can't be placed in time (no start) or has no hours yet.
+ * When a test ran and its hours. The actual duration of the job card counts: the test ran that
+ * long from its start. Only without one (or when its unit is "Test": "3 Test" is not 3 hours) it
+ * is start to end. null when it can't be placed in time (no start) or has no hours yet.
+ * noActual: counted from start to end; tooLong: the actual duration is more than start to end.
  */
 function runOf(t) {
   const start = t.startDate ? new Date(t.startDate).getTime() : NaN;
   const end = t.endDate ? new Date(t.endDate).getTime() : NaN;
   const span = end > start ? (end - start) / HOUR : 0;
-  const actual = /^test$/i.test(String(t.unit || "").trim()) ? 0 : Number(t.actualTestDuration) || 0; // "3 Test" is not 3 hours
-  const hours = actual > 0 ? actual : span;
+  const actual = /^test$/i.test(String(t.unit || "").trim()) ? 0 : typedHours(t.actualTestDuration);
+  const hours = actual || span;
   if (Number.isNaN(start) || !(hours > 0)) return null;
-  const busy = span ? Math.min(hours, span) : hours;
-  return { start, end: start + busy * HOUR, hours, scale: hours / busy };
+  return { start, end: start + hours * HOUR, hours, span, noActual: !actual, tooLong: actual > 0 && span > 0 && actual > span + 0.05 };
 }
 
 const LEVELS = [[85, "OVER"], [70, "HIGH"], [50, "GOOD"], [30, "MOD"]];
@@ -97,12 +130,13 @@ const levelOf = (percent) => LEVELS.find(([min]) => percent >= min)?.[1] || "LOW
 
 /**
  * Run hours, utilisation and downtime of each machine between two moments (ms).
- * tests: rows of tests_details; breakdowns: { failed_at, repaired_at, machines }.
+ * tests: rows of tests_details, with jc (job card number); breakdowns: { failed_at, repaired_at, machines }.
+ * shown(machine): false for a machine that is left out; it is in `hidden`, not in `chambers`.
  * Only the hours inside the period count, also of a test or breakdown that began before it.
  * Utilisation is the share of the period (24 hours a day) the machine was running: tests that
  * share a chamber at the same time count once there, but each adds to the run hours.
  */
-function machineUsage({ finder, tests, breakdowns = [], from = null, to, now = Date.now() }) {
+function machineUsage({ finder, tests, breakdowns = [], from = null, to, now = Date.now(), shown = () => true }) {
   const until = Math.min(to ?? now, now);
   let untimed = 0;
   const runs = [];
@@ -110,8 +144,8 @@ function machineUsage({ finder, tests, breakdowns = [], from = null, to, now = D
     const machines = finder.of(t.testChamber);
     if (!machines.length) continue;
     const run = runOf(t);
-    if (run) runs.push({ ...run, machines, id: t.id });
-    else if (Number(t.actualTestDuration) > 0) untimed += 1;
+    if (run) runs.push({ ...run, machines, id: t.id, jc: t.jc, test: t.test });
+    else if (machines.some(shown) && typedHours(t.actualTestDuration) > 0) untimed += 1;
   }
   const since = from ?? runs.reduce((min, r) => Math.min(min, r.start), until);
   const periodHours = Math.max((until - since) / HOUR, 0);
@@ -124,15 +158,24 @@ function machineUsage({ finder, tests, breakdowns = [], from = null, to, now = D
   };
   finder.machines.filter((m) => m.active).forEach(rowOf); // idle machines are shown too
   const counted = new Set();
+  const noActual = [];
+  const tooLong = [];
+  const testHours = []; // the hours of each test in the period, for "run hours by test"
   for (const r of runs) {
     const a = Math.max(r.start, since);
     const b = Math.min(r.end, until);
     if (b <= a) continue;
-    counted.add(r.id);
+    if (r.machines.some(shown)) {
+      counted.add(r.id);
+      const check = { id: r.id, jc: r.jc || "", test: r.test || "", chamber: r.machines.map((m) => m.name).join(" & "), hours: round(r.hours, 2), span: round(r.span, 2) };
+      if (r.noActual) noActual.push(check);
+      testHours.push({ test: String(r.test || "").trim(), hours: (b - a) / HOUR, machines: r.machines.filter(shown).map((m) => m.key) });
+      if (r.tooLong) tooLong.push(check);
+    }
     for (const m of r.machines) {
       const row = rowOf(m);
       row.busy.push([a, b]);
-      row.hours += ((b - a) / HOUR) * r.scale;
+      row.hours += (b - a) / HOUR;
       row.full += r.hours;
       row.tests += 1;
       row.first = Math.min(row.first ?? r.start, r.start);
@@ -150,15 +193,20 @@ function machineUsage({ finder, tests, breakdowns = [], from = null, to, now = D
     }
   }
   const month = (ms) => (ms == null ? "" : dayjs(ms).format("MMMM YYYY"));
-  const percent = (hours) => (periodHours ? round((hours / periodHours) * 100) : 0);
-  const chambers = [...rows.values()]
+  const percent = (hours) => (periodHours ? roundPercent((hours / periodHours) * 100) : 0);
+  const all = [...rows.values()]
     .map((r) => {
-      const utilizationPercent = percent(coveredHours(r.busy));
+      const busy = coveredHours(r.busy);
+      const utilizationPercent = percent(busy);
       const down = coveredHours(r.down);
       return {
         id: r.machine.key,
         name: r.machine.name,
+        detail: r.machine.detail || "",
         listed: r.machine.listed,
+        instrument: !!r.machine.instrument,
+        shown: shown(r.machine),
+        busyHours: round(busy), // tests at the same time once: what the utilisation is made from
         totalTests: r.tests,
         totalRunHours: round(r.hours),
         avgTestDuration: r.tests ? round(r.full / r.tests) : 0,
@@ -175,7 +223,97 @@ function machineUsage({ finder, tests, breakdowns = [], from = null, to, now = D
       };
     })
     .sort((a, b) => b.totalRunHours - a.totalRunHours || a.name.localeCompare(b.name));
-  return { chambers, since, until, days, periodHours, tests: counted.size, untimed };
+  const latest = (list) => list.sort((a, b) => b.id - a.id);
+  return {
+    chambers: all.filter((c) => c.shown),
+    hidden: all.filter((c) => !c.shown),
+    since,
+    until,
+    days,
+    periodHours,
+    tests: counted.size,
+    untimed,
+    // for the graphs: when each machine ran, by machine id
+    busy: new Map([...rows].map(([key, r]) => [key, r.busy])),
+    testHours,
+    noActual: latest(noActual),
+    tooLong: latest(tooLong),
+  };
+}
+
+/** The slot bookings beside the tests: booked hours of each chamber, up to now (both labs) */
+function withBookings(usage, slots, { finder, to, now = Date.now(), shown }) {
+  const booked = machineUsage({
+    finder,
+    tests: slots.map((s) => ({ id: s.id, testChamber: s.chamber_allotted, startDate: s.slot_start_datetime, endDate: s.slot_end_datetime })),
+    from: usage.since,
+    to,
+    now,
+    shown,
+  });
+  const add = (key) => {
+    const bookedOf = new Map(booked[key].map((c) => [c.id, c]));
+    const seen = new Set(usage[key].map((c) => c.id));
+    // a chamber that was only booked, under a name of its own
+    const onlyBooked = booked[key]
+      .filter((c) => !seen.has(c.id))
+      .map((c) => ({ ...c, totalTests: 0, totalRunHours: 0, busyHours: 0, avgTestDuration: 0, firstTestMonth: "", lastTestMonth: "", firstTestDate: null, lastTestDate: null, utilizationPercent: 0, utilizationLevel: "LOW", avgRunHoursPerMonth: 0 }));
+    return [...usage[key], ...onlyBooked].map((c) => {
+      const b = bookedOf.get(c.id);
+      const ran = usage.busy.get(c.id) || [];
+      return {
+        ...c,
+        bookings: b?.totalTests || 0,
+        bookedHours: b?.totalRunHours || 0,
+        bookedPercent: b?.utilizationPercent || 0,
+        // booked, but no test was running then
+        bookedUnusedHours: round(coveredHours([...ran, ...(booked.busy.get(c.id) || [])]) - coveredHours(ran)),
+      };
+    });
+  };
+  return { ...usage, chambers: add("chambers"), hidden: add("hidden"), booked: booked.busy };
+}
+
+/** The graphs of the run hours pages: hours and utilisation over time, and hours by test */
+function chartsOf(usage, chambers, averaged) {
+  const { since, until } = usage;
+  const unit = usage.days <= 31 ? "day" : usage.days <= 183 ? "week" : "month";
+  const inside = (spans, a, b) => spans.map(([x, y]) => [Math.max(x, a), Math.min(y, b)]).filter(([x, y]) => y > x);
+  const length = (spans) => spans.reduce((s, [x, y]) => s + (y - x), 0) / HOUR;
+  const overTime = [];
+  if (until > since) {
+    for (let d = dayjs(since).startOf(unit); d.valueOf() < until; d = d.add(1, unit)) {
+      const a = Math.max(d.valueOf(), since);
+      const b = Math.min(d.add(1, unit).valueOf(), until);
+      const total = (from) => chambers.reduce((s, c) => s + length(inside(from?.get(c.id) || [], a, b)), 0);
+      const running = averaged.reduce((s, c) => s + coveredHours(inside(usage.busy.get(c.id) || [], a, b)), 0);
+      const label = { day: "DD MMM", week: "DD MMM", month: "MMM YY" }[unit];
+      overTime.push({
+        label: dayjs(unit === "month" ? d : a).format(label),
+        run: round(total(usage.busy)),
+        booked: round(total(usage.booked)),
+        utilization: averaged.length ? roundPercent((running / (((b - a) / HOUR) * averaged.length)) * 100) : 0,
+      });
+    }
+  }
+  const ids = new Set(chambers.map((c) => c.id));
+  const tests = new Map();
+  for (const t of usage.testHours) {
+    if (!t.machines.some((m) => ids.has(m))) continue;
+    const key = t.test.toLowerCase() || "-";
+    const row = tests.get(key) || { name: t.test || "No test name", hours: 0, tests: 0 };
+    row.hours += t.hours;
+    row.tests += 1;
+    tests.set(key, row);
+  }
+  const byTest = [...tests.values()].sort((a, b) => b.hours - a.hours).slice(0, 50).map((t) => ({ ...t, hours: round(t.hours) }));
+  return { unit, overTime, byTest };
+}
+
+/** Where "all time" starts: the first test or booking, so that run and booked hours are of the same period */
+function firstOf(dates, now = Date.now()) {
+  const past = dates.map((d) => (d ? new Date(d).getTime() : NaN)).filter((t) => t < now);
+  return past.length ? past.reduce((a, b) => Math.min(a, b)) : now;
 }
 
 const isDay = (d) => /^\d{4}-\d{2}-\d{2}$/.test(String(d || "")) && dayjs(d).isValid();
@@ -205,10 +343,18 @@ function usageReply(usage, chamber) {
       totalRunHours: round(sum(chambers, "totalRunHours")),
       totalTests: one ? sum(chambers, "totalTests") : usage.tests, // a test on both shakers is one test
       avgRunHoursPerChamber: average("totalRunHours"),
-      avgUtilization: average("utilizationPercent"),
+      // from the hours, not from the rounded percentages
+      avgUtilization: averaged.length && usage.periodHours ? roundPercent((sum(averaged, "busyHours") / (usage.periodHours * averaged.length)) * 100) : 0,
+      bookedHours: round(sum(chambers, "bookedHours")),
+      bookings: sum(chambers, "bookings"),
       downtimeHours: round(sum(chambers, "downtimeHours")),
       avgAvailability: usage.periodHours ? average("availabilityPercent") : null,
       testsWithoutStart: usage.untimed,
+      // for people to check in the job cards: how many, and the latest twenty
+      noActual: usage.noActual.length,
+      noActualTests: usage.noActual.slice(0, 20),
+      tooLong: usage.tooLong.length,
+      tooLongTests: usage.tooLong.slice(0, 20),
       dateRange: {
         start: dayjs(usage.since).format("YYYY-MM-DD"),
         // the last moment counted: midnight belongs to the day before
@@ -218,41 +364,105 @@ function usageReply(usage, chamber) {
       },
     },
     chambers,
+    charts: chartsOf(usage, chambers, averaged),
     options: usage.chambers.map((c) => ({ value: c.id, label: c.name })).sort((a, b) => a.label.localeCompare(b.label)),
   };
 }
 
+// ---- Which machines the TS1 page shows ------------------------------------------------------
+// Chambers are shown and instruments are not, until someone saves other ticks (shared by
+// everyone). A machine that is new after that follows the same rule.
+
+let shownReady = null;
+const ensureShownTable = () => {
+  shownReady ??= query(`
+    CREATE TABLE IF NOT EXISTS ts1_run_hours_shown (
+      machine_key VARCHAR(191) NOT NULL PRIMARY KEY,
+      is_shown TINYINT(1) NOT NULL,
+      changed_by VARCHAR(255),
+      changed_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    ) COMMENT='Machines ticked or unticked on TS1 Chamber Run Hours'`).catch((err) => {
+    shownReady = null;
+    throw err;
+  });
+  return shownReady;
+};
+async function shownMachines() {
+  await ensureShownTable();
+  const chosen = new Map((await query("SELECT machine_key, is_shown FROM ts1_run_hours_shown")).map((r) => [r.machine_key, !!r.is_shown]));
+  return (m) => chosen.get(m.key.slice(0, 191)) ?? !m.instrument;
+}
+
+async function ts1Usage(period) {
+  const [finder, shown, tests, breakdowns, slots] = await Promise.all([
+    loadMachines(),
+    shownMachines(),
+    query(
+      `SELECT id, jc_number AS jc, testName AS test, testChamber, startDate, endDate, actualTestDuration, unit
+       FROM tests_details WHERE testChamber IS NOT NULL AND testChamber <> ''`,
+    ),
+    query(
+      `SELECT b.failed_at, b.repaired_at, COALESCE(c.chamber_name, b.chamber_name) AS chamber_name, c.chamber_id
+       FROM ts1_chamber_breakdowns b LEFT JOIN chamber_calibration c ON c.id = b.chamber_id`,
+    ),
+    query(
+      `SELECT id, chamber_allotted, slot_start_datetime, slot_end_datetime FROM bookings_table
+       WHERE slot_start_datetime IS NOT NULL AND slot_end_datetime IS NOT NULL`,
+    ),
+  ]);
+  const from = period.from ?? firstOf([...tests.map((t) => t.startDate), ...slots.map((s) => s.slot_start_datetime)]);
+  const usage = machineUsage({ finder, tests, breakdowns: breakdowns.map((b) => ({ ...b, machines: finder.ofCalibration(b) })), from, to: period.to, shown });
+  return withBookings(usage, slots, { finder, to: period.to, shown });
+}
+
+async function mayUse(req) {
+  const access = await accessOf(req.session?.user_id);
+  if (!access) throw Object.assign(new Error("Please log in again"), { status: 401 });
+  if (!access.menus.includes("ts1_utilization")) throw Object.assign(new Error("You don't have access to the TS1 chamber run hours"), { status: 403 });
+  return access;
+}
+
 function machineUsageAPIs(app) {
+  ensureShownTable().catch((err) => console.error("ts1_run_hours_shown table error:", err));
+
   // Machine wise run hours, utilisation and downtime (TS1 > Chamber Run Hours).
   // startDate / endDate: YYYY-MM-DD, both days included; chamber: one machine's id
   app.get("/api/chamber-lifetime-totals", async (req, res) => {
     try {
-      const access = await accessOf(req.session?.user_id);
-      if (!access) return res.status(401).json({ error: "Please log in again" });
-      if (!access.menus.includes("ts1_utilization")) return res.status(403).json({ error: "You don't have access to the TS1 chamber run hours" });
+      await mayUse(req);
       const period = periodOf(req.query);
       if (period.error) return res.status(400).json({ error: period.error });
-      const [finder, tests, breakdowns] = await Promise.all([
-        loadMachines(),
-        query("SELECT id, testChamber, startDate, endDate, actualTestDuration, unit FROM tests_details WHERE testChamber IS NOT NULL AND testChamber <> ''"),
-        query(
-          `SELECT b.failed_at, b.repaired_at, COALESCE(c.chamber_name, b.chamber_name) AS chamber_name, c.chamber_id
-           FROM ts1_chamber_breakdowns b LEFT JOIN chamber_calibration c ON c.id = b.chamber_id`,
-        ),
-      ]);
-      const usage = machineUsage({
-        finder,
-        tests,
-        breakdowns: breakdowns.map((b) => ({ ...b, machines: finder.ofCalibration(b) })),
-        from: period.from,
-        to: period.to,
+      const usage = await ts1Usage(period);
+      const pick = (c) => ({ key: c.id, label: c.name, detail: c.instrument ? "Instrument" : c.listed ? c.detail : "Not in Chamber Specs", shown: c.shown, instrument: c.instrument, tests: c.totalTests });
+      res.json({
+        ...usageReply(usage, req.query.chamber),
+        // every machine, for "Chambers shown"
+        machines: [...usage.chambers, ...usage.hidden].map(pick).sort((a, b) => a.instrument - b.instrument || a.label.localeCompare(b.label)),
       });
-      res.json(usageReply(usage, req.query.chamber));
     } catch (err) {
-      console.error("Machine usage error:", err);
-      res.status(500).json({ error: "Failed to fetch chamber run hours" });
+      if (!err.status) console.error("Machine usage error:", err);
+      res.status(err.status || 500).json({ error: err.status ? err.message : "Failed to fetch chamber run hours" });
+    }
+  });
+
+  // hidden: the keys of the machines not to show, of all those on the page (`keys`)
+  app.put("/api/chamber-run-hours/shown", async (req, res) => {
+    try {
+      const access = await mayUse(req);
+      const list = (v) => [...new Set((Array.isArray(v) ? v : []).map((k) => String(k).slice(0, 191)).filter((k) => /^(spec|typed)-/.test(k)))].slice(0, 2000);
+      const keys = list(req.body?.keys);
+      const hidden = new Set(list(req.body?.hidden));
+      if (!keys.some((k) => !hidden.has(k))) return res.status(400).json({ error: "Keep at least one chamber shown" });
+      await ensureShownTable();
+      await query("INSERT INTO ts1_run_hours_shown (machine_key, is_shown, changed_by) VALUES ? ON DUPLICATE KEY UPDATE is_shown = VALUES(is_shown), changed_by = VALUES(changed_by)", [
+        keys.map((k) => [k, hidden.has(k) ? 0 : 1, access.user.name]),
+      ]);
+      res.json({ hidden: [...hidden] });
+    } catch (err) {
+      if (!err.status) console.error("Run hours chambers error:", err);
+      res.status(err.status || 500).json({ error: err.status ? err.message : "Could not save the chamber list" });
     }
   });
 }
 
-module.exports = { machineUsageAPIs, machineUsage, usageReply, periodOf, machineFinder, loadMachines, coveredHours };
+module.exports = { machineUsageAPIs, ts1Usage, machineUsage, withBookings, runOf, typedHours, usageReply, periodOf, firstOf, machineFinder, loadMachines, coveredHours };

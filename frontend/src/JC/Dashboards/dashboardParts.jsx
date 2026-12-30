@@ -30,16 +30,14 @@ import FileDownloadIcon from "@mui/icons-material/FileDownload";
 import { toast } from "react-toastify";
 import downloadExport from "../../common/downloadExport";
 import { UserContext } from "../../Pages/UserContext";
-import { Bar, BarChart, CartesianGrid, LabelList, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import dayjs from "dayjs";
 import { serverBaseAddress } from "../../Pages/APIPage";
 import DateRangeFilter from "../../common/DateRangeFilter";
 import SearchBar from "../../common/SearchBar";
+import { HorizontalBars, Nothing, Panel, SERIES, TimeBars } from "../../common/charts";
 
-// Same validated colours as the Enquiry dashboard, always in this order
-export const SERIES = { first: "#2a78d6", second: "#eb6834" };
-const GRID = "#e6e5e1";
-const INK = "#52514e";
+export { Nothing, Panel, SERIES };
+
 
 const PERIODS = [
   [7, "Last 7 days"],
@@ -376,28 +374,6 @@ export const Tiles = ({ items }) => (
   </Grid>
 );
 
-export function Panel({ title, note, children }) {
-  return (
-    <Paper variant="outlined" sx={{ p: 1.5, height: "100%", minWidth: 0 }}>
-      <Typography variant="subtitle1" fontWeight={700} color="#003366">
-        {title}
-      </Typography>
-      {note && (
-        <Typography variant="caption" color="text.secondary" display="block">
-          {note}
-        </Typography>
-      )}
-      <Box mt={1}>{children}</Box>
-    </Paper>
-  );
-}
-
-export const Nothing = () => (
-  <Typography variant="body2" color="text.secondary">
-    Nothing in this period.
-  </Typography>
-);
-
 export function WideTable({ minWidth = 480, children }) {
   return (
     <Box sx={{ overflowX: "auto" }}>
@@ -430,7 +406,7 @@ export function usePaged(rows, perPage = 10) {
         }}
       />
     ) : null;
-  return { pageRows, pager };
+  return { pageRows, pager, toFirst: () => setPage(0) };
 }
 
 /**
@@ -471,41 +447,18 @@ export function PagedTable({ rows, columns, rowKey, onRowClick, minWidth = 480, 
   );
 }
 
-const short = (s, n = 24) => (String(s).length > n ? `${String(s).slice(0, n - 1)}…` : s);
-
-/** One series as horizontal bars with the value at the end of each */
-export function HBars({ data, dataKey = "value", name = "Count" }) {
-  if (!data?.some((d) => d[dataKey])) return <Nothing />;
-  return (
-    <Box sx={{ maxHeight: 340, overflowY: "auto", "& svg": { display: "block" } }}>
-      <ResponsiveContainer width="100%" height={Math.max(110, data.length * 32 + 12)}>
-        <BarChart data={data} layout="vertical" margin={{ top: 0, right: 44, bottom: 0, left: 0 }}>
-          <XAxis type="number" hide allowDecimals={false} />
-          <YAxis type="category" dataKey="name" width={160} interval={0} tickFormatter={(v) => short(v)} tick={{ fontSize: 12, fill: INK }} axisLine={false} tickLine={false} />
-          <Tooltip cursor={{ fill: "rgba(0,0,0,0.04)" }} />
-          <Bar dataKey={dataKey} name={name} fill={SERIES.first} radius={[0, 4, 4, 0]} maxBarSize={18}>
-            <LabelList dataKey={dataKey} position="right" style={{ fontSize: 12, fill: INK }} />
-          </Bar>
-        </BarChart>
-      </ResponsiveContainer>
-    </Box>
-  );
-}
+/** One series as horizontal bars with the value at the end of each, ten at a time */
+export const HBars = ({ data, dataKey = "value", name = "Count" }) => (
+  <HorizontalBars data={data} series={[{ key: dataKey, name, color: SERIES.first }]} keepZeros />
+);
 
 /** Two series over time; a = first, b = second */
-export function Trend({ data, first, second }) {
-  if (!data?.some((d) => d.a || d.b)) return <Nothing />;
-  return (
-    <ResponsiveContainer width="100%" height={260}>
-      <BarChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }} barGap={2}>
-        <CartesianGrid vertical={false} stroke={GRID} />
-        <XAxis dataKey="label" tick={{ fontSize: 11, fill: INK }} tickLine={false} axisLine={{ stroke: GRID }} minTickGap={14} />
-        <YAxis allowDecimals={false} width={30} tick={{ fontSize: 11, fill: INK }} tickLine={false} axisLine={false} />
-        <Tooltip cursor={{ fill: "rgba(0,0,0,0.04)" }} />
-        <Legend formatter={(value) => <span style={{ color: INK, fontSize: 13 }}>{value}</span>} />
-        <Bar dataKey="a" name={first} fill={SERIES.first} radius={[4, 4, 0, 0]} maxBarSize={16} />
-        <Bar dataKey="b" name={second} fill={SERIES.second} radius={[4, 4, 0, 0]} maxBarSize={16} />
-      </BarChart>
-    </ResponsiveContainer>
-  );
-}
+export const Trend = ({ data, first, second }) => (
+  <TimeBars
+    data={data}
+    series={[
+      { key: "a", name: first, color: SERIES.first },
+      { key: "b", name: second, color: SERIES.second },
+    ]}
+  />
+);

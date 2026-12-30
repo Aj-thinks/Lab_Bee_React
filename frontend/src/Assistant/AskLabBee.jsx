@@ -1,9 +1,11 @@
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import axios from "axios";
 import { toast } from "react-toastify";
-import { Alert, Box, Button, Chip, Drawer, IconButton, Paper, Stack, Tab, Tabs, TextField, Tooltip, Typography } from "@mui/material";
-import SmartToyIcon from "@mui/icons-material/SmartToy";
-import SendIcon from "@mui/icons-material/Send";
+import { Alert, Box, Button, Drawer, IconButton, Paper, Stack, TextField, Tooltip, Typography } from "@mui/material";
+import { keyframes } from "@mui/system";
+import ArrowUpwardIcon from "@mui/icons-material/ArrowUpward";
+import ArrowBackIcon from "@mui/icons-material/ArrowBack";
+import HomeRoundedIcon from "@mui/icons-material/HomeRounded";
 import StopIcon from "@mui/icons-material/Stop";
 import MenuIcon from "@mui/icons-material/Menu";
 import EmailOutlinedIcon from "@mui/icons-material/EmailOutlined";
@@ -15,20 +17,24 @@ import { UserContext } from "../Pages/UserContext";
 import { Answer, Question } from "./ChatMessage";
 import ChatList from "./ChatList";
 import ChatHistoryAdmin from "./ChatHistoryAdmin";
+import BeeIcon, { BEE } from "./BeeIcon";
 
 const API = `${serverBaseAddress}/api/assistant`;
-const HEADING = "#003366";
 const errorOf = (err, fallback) => err.response?.data?.error || fallback;
+
+const float = keyframes`0%, 100% { transform: translateY(0); } 50% { transform: translateY(-8px); }`;
+const pulse = keyframes`0% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.5); } 70%, 100% { box-shadow: 0 0 0 7px rgba(34, 197, 94, 0); }`;
+const calm = "@media (prefers-reduced-motion: reduce)";
 
 // What most people come for: each puts the start of a question in the box
 const STARTERS = [
-  { icon: <EmailOutlinedIcon />, title: "Write an email", hint: "To a customer or a colleague", text: "Write a short, polite email to a customer. It should say: " },
-  { icon: <ScienceOutlinedIcon />, title: "Explain a test", hint: "A method or a term in simple words", text: "Explain in simple words: " },
-  { icon: <AutoFixHighIcon />, title: "Improve my text", hint: "Clearer and more polite", text: "Make this text clearer and more polite:\n\n" },
-  { icon: <ShortTextIcon />, title: "Summarise text", hint: "Long text in a few points", text: "Summarise this text in a few points:\n\n" },
+  { icon: <EmailOutlinedIcon />, title: "Write an email", color: "#2a78d6", hint: "To a customer or a colleague", text: "Write a short, polite email to a customer. It should say: " },
+  { icon: <ScienceOutlinedIcon />, title: "Explain a test", color: "#0d9488", hint: "A method or a term in simple words", text: "Explain in simple words: " },
+  { icon: <AutoFixHighIcon />, title: "Improve my text", color: "#7c3aed", hint: "Clearer and more polite", text: "Make this text clearer and more polite:\n\n" },
+  { icon: <ShortTextIcon />, title: "Summarise text", color: "#d97706", hint: "Long text in a few points", text: "Summarise this text in a few points:\n\n" },
 ];
 
-function Chat({ active }) {
+function Chat({ active, name, onHistory }) {
   const [status, setStatus] = useState({ loading: true, online: false, max_chars: 6000, keep_months: 12 });
   const [chats, setChats] = useState(null);
   const [search, setSearch] = useState("");
@@ -78,7 +84,7 @@ function Chat({ active }) {
 
   useEffect(() => {
     const box = scrollRef.current;
-    if (box && follow.current) box.scrollTop = box.scrollHeight;
+    if (box && follow.current) box.scrollTop = messages.length ? box.scrollHeight : 0;
   }, [messages]);
 
   useEffect(() => {
@@ -235,33 +241,72 @@ function Chat({ active }) {
 
   const lastQuestion = [...messages].reverse().find((m) => m.role === "user");
   const canRedo = !busy && lastQuestion?.id;
+  const atHome = !chat && !messages.length;
+  const tooLong = input.length > status.max_chars;
   const list = (
-    <ChatList chats={chats} openId={chat?.id} search={search} onSearch={setSearch} onNew={newChat} onOpen={openChat} onRename={rename} onDelete={remove} keepMonths={status.keep_months} />
+    <ChatList
+      chats={chats}
+      openId={chat?.id}
+      search={search}
+      onSearch={setSearch}
+      onNew={newChat}
+      onOpen={openChat}
+      onRename={rename}
+      onDelete={remove}
+      onHistory={onHistory}
+      keepMonths={status.keep_months}
+    />
   );
 
   return (
-    <Paper variant="outlined" sx={{ display: active ? "flex" : "none", flex: 1, minHeight: 0, overflow: "hidden", borderRadius: 2 }}>
-      <Box sx={{ width: 270, flexShrink: 0, borderRight: 1, borderColor: "divider", bgcolor: "#f6f8fb", display: { xs: "none", md: "block" } }}>{list}</Box>
+    <Box
+      sx={{
+        display: active ? "flex" : "none",
+        flex: 1,
+        minHeight: 0,
+        overflow: "hidden",
+        borderRadius: { xs: 3, md: 4 },
+        bgcolor: "#fff",
+        boxShadow: "0 1px 3px rgba(6,19,64,0.12), 0 12px 32px rgba(6,19,64,0.10)",
+      }}
+    >
+      <Box sx={{ width: 280, flexShrink: 0, display: { xs: "none", md: "block" } }}>{list}</Box>
       <Drawer open={listOpen} onClose={() => setListOpen(false)} sx={{ display: { md: "none" }, zIndex: 1300 }} PaperProps={{ sx: { width: 290, textAlign: "left" } }}>
         {list}
       </Drawer>
 
-      <Box sx={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
-        <Stack direction="row" alignItems="center" gap={1} sx={{ px: 2, py: 1, borderBottom: 1, borderColor: "divider" }}>
-          <IconButton onClick={() => setListOpen(true)} sx={{ display: { md: "none" }, ml: -1 }} aria-label="Your chats">
+      <Box sx={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", background: "radial-gradient(900px 420px at 85% -10%, #dcebff 0%, transparent 70%), radial-gradient(700px 380px at 0% 110%, #fff4cf 0%, transparent 70%), #fbfcfe" }}>
+        <Stack direction="row" alignItems="center" gap={1} sx={{ px: { xs: 1.5, md: 2.5 }, py: 1.25 }}>
+          <IconButton onClick={() => setListOpen(true)} sx={{ display: { md: "none" }, ml: -0.5 }} aria-label="Your chats">
             <MenuIcon />
           </IconButton>
-          <Typography fontWeight={600} noWrap sx={{ flex: 1, minWidth: 0 }}>
-            {chat?.title || "New chat"}
+          {!atHome && (
+            <Button
+              onClick={newChat}
+              startIcon={<HomeRoundedIcon />}
+              sx={{ flexShrink: 0, borderRadius: 5, px: 1.75, textTransform: "none", fontWeight: 600, color: BEE.blue, bgcolor: "rgba(6,80,163,0.08)", "&:hover": { bgcolor: "rgba(6,80,163,0.16)" } }}
+            >
+              Home
+            </Button>
+          )}
+          <Typography fontWeight={600} noWrap sx={{ flex: 1, minWidth: 0, color: BEE.navy }}>
+            {chat?.title || (atHome ? "" : "New chat")}
           </Typography>
           <Tooltip title={status.online ? `Model: ${status.model}. It runs in the lab; nothing is sent outside.` : "Click to check again"}>
-            <Chip
-              size="small"
-              variant="outlined"
-              color={status.loading ? "default" : status.online ? "success" : "error"}
-              label={status.loading ? "Checking…" : status.online ? "Online" : "Offline"}
+            <Box
+              component="button"
+              type="button"
               onClick={checkStatus}
-            />
+              sx={{ display: "flex", alignItems: "center", gap: 1, flexShrink: 0, border: 0, borderRadius: 5, px: 1.5, py: 0.6, font: "inherit", fontSize: 13, fontWeight: 600, color: BEE.navy, bgcolor: "rgba(255,255,255,0.85)", boxShadow: "0 1px 4px rgba(6,19,64,0.14)", cursor: "pointer" }}
+            >
+              <Box
+                sx={{
+                  width: 8, height: 8, borderRadius: "50%", bgcolor: status.loading ? "#9ca3af" : status.online ? "#22c55e" : "#dc2626",
+                  animation: status.online ? `${pulse} 2s infinite` : "none", [calm]: { animation: "none" },
+                }}
+              />
+              {status.loading ? "Checking…" : status.online ? "Online" : "Offline"}
+            </Box>
           </Tooltip>
         </Stack>
 
@@ -271,22 +316,25 @@ function Chat({ active }) {
             const b = e.currentTarget;
             follow.current = b.scrollHeight - b.scrollTop - b.clientHeight < 80;
           }}
-          sx={{ flex: 1, overflowY: "auto", minHeight: 0, px: { xs: 2, md: 4 }, py: 3 }}
+          sx={{ flex: 1, overflowY: "auto", minHeight: 0, px: { xs: 2, md: 4 }, py: { xs: 1, md: 2 } }}
         >
-          <Box sx={{ maxWidth: 820, mx: "auto" }}>
-            {!messages.length ? (
-              <Box sx={{ pt: { xs: 0, md: 5 } }}>
-                <Typography variant="h5" fontWeight={700} color={HEADING}>
-                  How can I help?
+          <Box sx={{ maxWidth: 820, mx: "auto", ...(atHome ? { minHeight: "100%", display: "flex", flexDirection: "column", justifyContent: "center" } : {}) }}>
+            {atHome ? (
+              <Box sx={{ textAlign: "center", py: 1 }}>
+                <BeeIcon
+                  size={104}
+                  sx={{ width: { xs: 76, md: 104 }, height: { xs: 76, md: 104 }, mt: 1, mx: "auto", mb: 2.5, boxShadow: "0 18px 40px rgba(6,80,163,0.35)", animation: `${float} 4.5s ease-in-out infinite`, [calm]: { animation: "none" } }}
+                />
+                <Typography component="h1" sx={{ fontSize: { xs: 26, md: 34 }, fontWeight: 700, letterSpacing: "-0.02em", lineHeight: 1.2, color: BEE.navy }}>
+                  Hi{name ? ` ${name}` : ""}, how can I help?
                 </Typography>
-                <Typography color="text.secondary" sx={{ mt: 0.5, mb: 3 }}>
+                <Typography color="text.secondary" sx={{ mt: 1, mb: { xs: 2.5, md: 4 }, mx: "auto", maxWidth: 560 }}>
                   Ask a question or paste some text. I can't see Lab Bee's job cards, quotations, emails or documents yet.
                 </Typography>
                 <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" }, gap: 1.5 }}>
                   {STARTERS.map((s) => (
-                    <Paper
+                    <Box
                       key={s.title}
-                      variant="outlined"
                       component="button"
                       type="button"
                       onClick={() => {
@@ -294,18 +342,22 @@ function Chat({ active }) {
                         focusInput();
                       }}
                       sx={{
-                        p: 1.75, display: "flex", gap: 1.5, alignItems: "center", textAlign: "left", font: "inherit", cursor: "pointer", bgcolor: "background.paper",
-                        "&:hover, &:focus-visible": { borderColor: "primary.main", bgcolor: "#f3f8ff" },
+                        p: { xs: 1.25, md: 2 }, display: "flex", gap: 1.75, alignItems: "center", textAlign: "left", font: "inherit", cursor: "pointer",
+                        border: "1px solid rgba(6,19,64,0.08)", borderRadius: 3, bgcolor: "rgba(255,255,255,0.9)", transition: "transform .18s, box-shadow .18s, border-color .18s",
+                        "&:hover, &:focus-visible": { transform: "translateY(-3px)", borderColor: s.color, boxShadow: `0 10px 24px ${s.color}2e`, outline: "none" },
+                        [calm]: { transition: "none", "&:hover, &:focus-visible": { transform: "none", borderColor: s.color } },
                       }}
                     >
-                      <Box sx={{ color: "primary.main", display: "flex" }}>{s.icon}</Box>
+                      <Box sx={{ color: s.color, bgcolor: `${s.color}1a`, borderRadius: 2.5, width: 44, height: 44, display: "grid", placeItems: "center", flexShrink: 0 }}>{s.icon}</Box>
                       <Box>
-                        <Typography fontWeight={600}>{s.title}</Typography>
+                        <Typography fontWeight={700} color={BEE.navy}>
+                          {s.title}
+                        </Typography>
                         <Typography variant="body2" color="text.secondary">
                           {s.hint}
                         </Typography>
                       </Box>
-                    </Paper>
+                    </Box>
                   ))}
                 </Box>
               </Box>
@@ -327,26 +379,32 @@ function Chat({ active }) {
           </Box>
         </Box>
 
-        <Box sx={{ px: { xs: 1.5, md: 4 }, pb: 1.5 }}>
+        <Box sx={{ px: { xs: 1.5, md: 4 }, pb: 1.5, pt: 0.5 }}>
           <Box sx={{ maxWidth: 820, mx: "auto" }}>
             {error && (
-              <Alert severity="error" onClose={() => setError("")} sx={{ mb: 1 }}>
+              <Alert severity="error" onClose={() => setError("")} sx={{ mb: 1, borderRadius: 3 }}>
                 {error}
               </Alert>
             )}
             {!status.loading && !status.online && !error && (
-              <Alert severity="warning" sx={{ mb: 1 }}>
+              <Alert severity="warning" sx={{ mb: 1, borderRadius: 3 }}>
                 Ask Lab Bee is offline: the lab's AI PC is switched off or can't be reached. You can still read your earlier chats.
               </Alert>
             )}
-            <Paper variant="outlined" sx={{ p: 1, pl: 2, display: "flex", alignItems: "flex-end", gap: 1, borderRadius: 3, "&:focus-within": { borderColor: "primary.main" } }}>
+            <Paper
+              elevation={0}
+              sx={{
+                p: 1, pl: 2.5, display: "flex", alignItems: "flex-end", gap: 1, borderRadius: "26px", border: "1.5px solid rgba(6,80,163,0.18)", boxShadow: "0 8px 28px rgba(6,19,64,0.10)",
+                transition: "border-color .18s, box-shadow .18s", "&:focus-within": { borderColor: BEE.blue, boxShadow: "0 8px 28px rgba(6,80,163,0.22)" },
+              }}
+            >
               <TextField
                 inputRef={inputRef}
                 fullWidth
                 multiline
                 maxRows={10}
                 variant="standard"
-                placeholder="Type your question"
+                placeholder="Ask Lab Bee anything…"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={(e) => {
@@ -356,21 +414,32 @@ function Chat({ active }) {
                   }
                 }}
                 autoFocus
-                InputProps={{ disableUnderline: true, sx: { py: 0.75 } }}
+                InputProps={{ disableUnderline: true, sx: { py: 0.9 } }}
                 inputProps={{ "aria-label": "Your question" }}
               />
               {busy ? (
-                <Button variant="outlined" color="inherit" startIcon={<StopIcon />} onClick={() => run.current?.stop.abort()} sx={{ flexShrink: 0 }}>
-                  Stop
-                </Button>
+                <Tooltip title="Stop the answer">
+                  <IconButton aria-label="Stop" onClick={() => run.current?.stop.abort()} sx={{ width: 42, height: 42, flexShrink: 0, color: "#fff", bgcolor: BEE.navy, "&:hover": { bgcolor: "#0d2266" } }}>
+                    <StopIcon />
+                  </IconButton>
+                </Tooltip>
               ) : (
-                <Button variant="contained" endIcon={<SendIcon />} onClick={() => send()} disabled={!input.trim() || input.length > status.max_chars} sx={{ flexShrink: 0 }}>
-                  Send
-                </Button>
+                <Tooltip title="Send (Enter)">
+                  <span>
+                    <IconButton
+                      aria-label="Send"
+                      onClick={() => send()}
+                      disabled={!input.trim() || tooLong}
+                      sx={{ width: 42, height: 42, flexShrink: 0, color: BEE.navy, bgcolor: BEE.yellow, "&:hover": { bgcolor: "#ffd54a" }, "&.Mui-disabled": { bgcolor: "#e9edf3" } }}
+                    >
+                      <ArrowUpwardIcon />
+                    </IconButton>
+                  </span>
+                </Tooltip>
               )}
             </Paper>
             {input.length > status.max_chars * 0.8 && (
-              <Typography variant="caption" display="block" textAlign="right" color={input.length > status.max_chars ? "error.main" : "text.secondary"}>
+              <Typography variant="caption" display="block" textAlign="right" color={tooLong ? "error.main" : "text.secondary"}>
                 {input.length.toLocaleString("en-IN")} of at most {status.max_chars.toLocaleString("en-IN")} characters
               </Typography>
             )}
@@ -380,33 +449,39 @@ function Chat({ active }) {
           </Box>
         </Box>
       </Box>
-    </Paper>
+    </Box>
   );
 }
 
 /** Ask Lab Bee (beta): a chat with the lab's own AI model; for Administration also everyone's chats */
 export default function AskLabBee() {
-  const { access } = useContext(UserContext);
-  const [tab, setTab] = useState("chat");
+  const { access, loggedInUser } = useContext(UserContext);
+  const [history, setHistory] = useState(false);
   const isAdmin = !!access?.isAdmin;
-  const chatShown = tab === "chat" || !isAdmin;
+  const chatShown = !history || !isAdmin;
   return (
     <Box sx={{ textAlign: "left", display: "flex", flexDirection: "column", ...(chatShown ? { height: { xs: "calc(100dvh - 165px)", md: "calc(100vh - 105px)" }, minHeight: 440 } : {}) }}>
-      <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap" mb={1}>
-        <SmartToyIcon sx={{ color: HEADING }} />
-        <Typography variant="h5" fontWeight={700} color={HEADING}>
-          Ask Lab Bee
-        </Typography>
-        <Chip label="beta" size="small" />
-        {isAdmin && (
-          <Tabs value={tab} onChange={(e, v) => setTab(v)} sx={{ ml: { sm: "auto" }, minHeight: 40 }}>
-            <Tab value="chat" label="Chat" sx={{ minHeight: 40 }} />
-            <Tab value="history" label="Chat history" sx={{ minHeight: 40 }} />
-          </Tabs>
-        )}
-      </Stack>
-      <Chat active={chatShown} />
-      {!chatShown && <ChatHistoryAdmin />}
+      {/* stays in place behind the history, so that an answer being written goes on */}
+      <Chat active={chatShown} name={String(loggedInUser || "").trim().split(/\s+/)[0]} onHistory={isAdmin ? () => setHistory(true) : undefined} />
+      {!chatShown && (
+        <>
+          <Stack direction="row" alignItems="center" gap={1.5} flexWrap="wrap" mb={2}>
+            <BeeIcon size={40} />
+            <Box sx={{ flex: 1, minWidth: 200 }}>
+              <Typography variant="h5" fontWeight={700} color={BEE.navy}>
+                Everyone's chats
+              </Typography>
+              <Typography variant="body2" color="text.secondary">
+                Ask Lab Bee, for Administration only
+              </Typography>
+            </Box>
+            <Button variant="contained" startIcon={<ArrowBackIcon />} onClick={() => setHistory(false)}>
+              Back to the chat
+            </Button>
+          </Stack>
+          <ChatHistoryAdmin />
+        </>
+      )}
     </Box>
   );
 }

@@ -33,8 +33,9 @@ export function useHiddenChambers(lab) {
  * "Chambers shown" button: tick the chambers / equipment shown in the slot booking views.
  * One shared list per lab (anyone can change it); by default every chamber is shown.
  * chambers: [{ key, label, detail? }]
+ * Another page can keep its own list: save(hidden) stores it and gives it back, intro is its text.
  */
-export default function ChamberDisplayFilter({ lab, chambers, hidden, onSaved }) {
+export default function ChamberDisplayFilter({ lab, chambers, hidden, onSaved, save: saveList, intro }) {
   const [open, setOpen] = useState(false);
   const [picked, setPicked] = useState(new Set()); // the ones shown
   const [find, setFind] = useState("");
@@ -72,12 +73,12 @@ export default function ChamberDisplayFilter({ lab, chambers, hidden, onSaved })
       // keep hidden names that aren't in today's list (a chamber out for repair comes back hidden)
       const others = hidden.filter((k) => !chambers.some((c) => c.key === k));
       const next = [...others, ...chambers.filter((c) => !picked.has(c.key)).map((c) => c.key)];
-      const r = await axios.put(`${serverBaseAddress}/api/slot-booking/hidden-chambers`, { lab, hidden: next });
-      onSaved(r.data.hidden || next);
+      const saved = saveList ? await saveList(next) : (await axios.put(`${serverBaseAddress}/api/slot-booking/hidden-chambers`, { lab, hidden: next })).data.hidden;
+      onSaved?.(saved || next);
       setOpen(false);
       toast.success("Chamber list saved for everyone");
     } catch (err) {
-      toast.error(err.response?.data?.message || "Could not save the chamber list");
+      toast.error(err.response?.data?.message || err.response?.data?.error || "Could not save the chamber list");
     } finally {
       setSaving(false);
     }
@@ -92,7 +93,7 @@ export default function ChamberDisplayFilter({ lab, chambers, hidden, onSaved })
         <DialogTitle>Chambers and equipment shown</DialogTitle>
         <DialogContent dividers>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-            Untick the ones not used for slot booking. This list is shared: everyone sees the same chambers. New chambers are shown until someone unticks them.
+            {intro || "Untick the ones not used for slot booking. This list is shared: everyone sees the same chambers. New chambers are shown until someone unticks them."}
           </Typography>
           <Stack direction={{ xs: "column", sm: "row" }} spacing={1} sx={{ mb: 1 }}>
             <TextField size="small" fullWidth placeholder="Find a chamber" value={find} onChange={(e) => setFind(e.target.value)} />

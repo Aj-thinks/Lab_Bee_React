@@ -6,6 +6,8 @@
 // the chamber "Under Maintenance" (which takes it out of slot booking); closing
 // the last open one sets it back to "Good".
 //
+// Its documents (service report, invoice) and reading them with the local AI: breakdownDocs.js
+//
 // Who: anyone given the "Breakdowns & Spares" menu in Users & Access (TS1 Testing
 // to start with). Costs are shown only to Administration and the Lab Manager.
 
@@ -13,6 +15,7 @@ const dayjs = require("dayjs");
 const { db } = require("../db");
 const { accessOf } = require("../access/accessControl");
 const { loadMachines, coveredHours } = require("./machines");
+const { breakdownDocsAPIs, joinBreakdown, takeOut, removeFromDisk, documentsOf } = require("./breakdownDocs");
 
 const query = (sql, params) => db.promise().query(sql, params).then(([rows]) => rows);
 const fail = (status, message) => Object.assign(new Error(message), { status });
@@ -138,7 +141,7 @@ async function who(req) {
   const access = await accessOf(req.session?.user_id);
   if (!access) throw fail(401, "Please log in again");
   if (!access.menus.includes("ts1_breakdowns")) throw fail(403, "You don't have access to Breakdowns & Spares");
-  return { name: access.user.name, canSeeCost: access.isAdmin || access.role === "Lab Manager", isAdmin: access.isAdmin };
+  return { id: access.user.id, name: access.user.name, canSeeCost: access.isAdmin || access.role === "Lab Manager", isAdmin: access.isAdmin };
 }
 
 // ---- Stock ----------------------------------------------------------------------------------
@@ -306,6 +309,7 @@ async function saveBreakdown(req) {
     if (id) await conn.query("UPDATE ts1_chamber_breakdowns SET ? WHERE id = ?", [values, id]);
     else breakdownId = (await conn.query("INSERT INTO ts1_chamber_breakdowns SET ?", [values]))[0].insertId;
     await saveParts(conn, breakdownId, parts, me);
+    await joinBreakdown(conn, breakdownId, b.file_ids, me);
     const open = row.status !== "closed";
     const wasOpen = before && before.status !== "closed";
     await syncChambers(conn, {
@@ -320,14 +324,18 @@ async function deleteBreakdown(req) {
   const me = await who(req);
   if (!me.canSeeCost) throw fail(403, "Only Administration and the Lab Manager can delete a breakdown");
   const id = parseInt(req.params.id);
-  return inTransaction(async (conn) => {
+  let documents = [];
+  const out = await inTransaction(async (conn) => {
     const [[before]] = await conn.query("SELECT * FROM ts1_chamber_breakdowns WHERE id = ? FOR UPDATE", [id]);
     if (!before) throw fail(404, "Breakdown not found");
     await saveParts(conn, id, [], me);
+    documents = await takeOut(conn, id);
     await conn.query("DELETE FROM ts1_chamber_breakdowns WHERE id = ?", [id]);
     await syncChambers(conn, { release: before.status !== "closed" ? [before.chamber_id] : [] });
     return { deleted: true };
   });
+  await removeFromDisk(documents);
+  return out;
 }
 
 const partOut = (me) => ({ unit_cost, qty, ...p }) => ({ ...p, qty: Number(qty), from_stock: !!p.from_stock, ...(me.canSeeCost ? { unit_cost: unit_cost == null ? null : Number(unit_cost) } : {}) });
@@ -339,6 +347,7 @@ async function loadBreakdowns(me) {
      ORDER BY (b.status = 'closed'), b.failed_at DESC`,
   );
   const parts = rows.length ? await query("SELECT * FROM ts1_breakdown_parts WHERE breakdown_id IN (?) ORDER BY id", [rows.map((r) => r.id)]) : [];
+  const documents = rows.length ? await documentsOf(me) : new Map();
   const now = dayjs();
   return rows.map(({ labour_cost, ...r }) => ({
     ...r,
@@ -346,13 +355,15 @@ async function loadBreakdowns(me) {
     downtime_hours: round(dayjs(r.repaired_at || now).diff(dayjs(r.failed_at), "hour", true)),
     ...(me.canSeeCost ? { labour_cost: labour_cost == null ? null : Number(labour_cost) } : {}),
     parts: parts.filter((p) => p.breakdown_id === r.id).map(partOut(me)),
+    files: documents.get(r.id) || [],
   }));
 }
 
 async function meta(req) {
   const me = await who(req);
-  const [chambers, jobcards] = await Promise.all([
+  const [chambers, finder, jobcards] = await Promise.all([
     query("SELECT id, chamber_name, chamber_id, chamber_status FROM chamber_calibration ORDER BY chamber_name"),
+    loadMachines(),
     // Job cards a breakdown can hit: the ones not closed yet, newest opened first (the form
     // groups them by month of opening and shows the company, so the list reads in order)
     query(
@@ -364,7 +375,9 @@ async function meta(req) {
     ),
   ]);
   return {
-    chambers,
+    // machines: the chambers of Chamber Specs it stands for ("VIB-01 & VIB-02" is two); an
+    // instrument (gauge, tape, sensor...) has none
+    chambers: chambers.map((c) => ({ ...c, machines: finder.ofCalibration(c).filter((m) => !m.instrument).map((m) => m.name) })),
     jobcards: jobcards.map((j) => ({ jc: j.jc_number, company: j.company_name || "", status: j.jc_status || "Open", opened: j.opened })),
     categories: CATEGORIES,
     statuses: STATUSES,
@@ -704,9 +717,10 @@ async function exportAll(req) {
   return { canSeeCost: me.canSeeCost, breakdowns, spares, moves };
 }
 
-const handle = (fn) => async (req, res) => {
+const handle = (fn) => async (req, res, next) => {
   try {
-    res.json(await fn(req, res));
+    const out = await fn(req, res, next);
+    if (out !== undefined && !res.headersSent) res.json(out);
   } catch (err) {
     if (!err.status) console.error("Chamber breakdowns error:", err);
     if (!res.headersSent) res.status(err.status || 500).json({ error: err.status ? err.message : "Something went wrong with chamber breakdowns" });
@@ -717,6 +731,7 @@ function chamberBreakdownsAPIs(app) {
   ensureBreakdownTables()
     .then(() => seedMenu())
     .catch((err) => console.error("Chamber breakdown tables error:", err));
+  breakdownDocsAPIs(app, { who, handle, categories: CATEGORIES, actions: PART_ACTIONS });
   app.get("/api/ts1/breakdowns/meta", handle(meta));
   app.get("/api/ts1/breakdowns/dashboard", handle(dashboard));
   app.get("/api/ts1/breakdowns/export", handle(exportAll));

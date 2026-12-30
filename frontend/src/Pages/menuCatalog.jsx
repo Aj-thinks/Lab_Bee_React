@@ -28,7 +28,7 @@ import AppsIcon from "@mui/icons-material/Apps";
 import AssignmentTurnedInIcon from "@mui/icons-material/AssignmentTurnedIn";
 import { Source } from "@mui/icons-material";
 import AssignmentIndIcon from "@mui/icons-material/AssignmentInd";
-import SmartToyIcon from "@mui/icons-material/SmartToy";
+import BeeIcon from "../Assistant/BeeIcon";
 import ShowChartIcon from "@mui/icons-material/ShowChart";
 import TableChartIcon from "@mui/icons-material/TableChart";
 import MarkEmailReadIcon from "@mui/icons-material/MarkEmailRead";
@@ -70,7 +70,7 @@ export const MENU_ITEMS = [
     label: "Ask Lab Bee (beta)",
     path: "/ask_lab_bee",
     group: "general",
-    icon: <SmartToyIcon />,
+    icon: <BeeIcon size={24} />,
   },
 
   {

@@ -3,7 +3,7 @@
 
 const { db } = require("./db");
 const { accessOf } = require("./access/accessControl");
-const { machineFinder, machineUsage, periodOf, usageReply } = require("./ts1/machines");
+const { machineFinder, machineUsage, periodOf, firstOf, runOf, typedHours, usageReply, withBookings } = require("./ts1/machines");
 
 const query = (sql, params) => db.promise().query(sql, params).then(([rows]) => rows);
 
@@ -12,13 +12,17 @@ const TS2_MACHINES = ["Main Chamber", "CS Lab 1", "CS Lab 2"];
 const HOUR = 3600 * 1000;
 const time = (v) => (v ? new Date(v).getTime() : NaN);
 
-// The hours of a test: the actual duration in hours when it fits between start and end (some were
-// typed in minutes), else start to end; without an end, the planned minutes
-function hoursOf(t) {
-  const span = (time(t.testEndDateTime) - time(t.testStartDateTime)) / HOUR;
-  const actual = Number(t.actualTestDuration) || 0;
-  if (span > 0) return actual > 0 && actual <= span ? actual : span;
-  return (Number(t.testDuration) || 0) / 60 || actual;
+// A test as machineUsage reads it. The actual duration counts (hours); without one start to end,
+// and without an end the planned minutes. An actual duration that is exactly the start to end time
+// in minutes ("120" for a test from 2 to 4) was typed in minutes.
+function runRow(t) {
+  const start = time(t.testStartDateTime);
+  const span = (time(t.testEndDateTime) - start) / HOUR;
+  let actual = typedHours(t.actualTestDuration);
+  if (span > 0 && actual > span && Math.abs(actual - span * 60) < 0.5) actual /= 60;
+  const planned = Number(t.testDuration) || 0;
+  const end = span > 0 ? t.testEndDateTime : !actual && planned > 0 && start ? new Date(start + planned * 60000) : null;
+  return { id: t.id, jc: t.jcNumber, test: t.testName, startDate: t.testStartDateTime, endDate: end, actualTestDuration: actual || "", unit: "Hours" };
 }
 
 // The chamber of a test: the one picked in the job card, else that of the job card's slot booking
@@ -35,9 +39,8 @@ function chamberOf(t, bookings) {
 async function ts2Usage({ from, to, now = Date.now() }) {
   const [tests, slots] = await Promise.all([
     query(
-      `SELECT t.id, t.jcNumber, t.testMachine, t.testStartDateTime, t.testEndDateTime, t.testDuration, t.actualTestDuration, j.slotBookingId
-       FROM emi_tests_details_table t LEFT JOIN emi_jobcards j ON j.jcNumber = t.jcNumber
-       WHERE t.testStartDateTime IS NOT NULL`,
+      `SELECT t.id, t.jcNumber, t.testName, t.testMachine, t.testStartDateTime, t.testEndDateTime, t.testDuration, t.actualTestDuration, j.slotBookingId
+       FROM emi_tests_details_table t LEFT JOIN emi_jobcards j ON j.jcNumber = t.jcNumber`,
     ),
     query(
       `SELECT id, booking_id, jc_number, chamber_allotted, slot_start_datetime, slot_end_datetime FROM emi_slot_table
@@ -51,18 +54,16 @@ async function ts2Usage({ from, to, now = Date.now() }) {
     if (s.jc_number) byJc.set(s.jc_number, [...(byJc.get(s.jc_number) || []), s]);
   }
   const finder = machineFinder(TS2_MACHINES.map((name, i) => ({ id: i + 1, chamber_id: name })));
-  // one start for both, so that run and booked hours are shares of the same period
-  const starts = [...tests.map((t) => time(t.testStartDateTime)), ...slots.map((s) => time(s.slot_start_datetime))].filter((x) => x < now);
-  const since = from ?? (starts.length ? Math.min(...starts) : now);
+  const since = from ?? firstOf([...tests.map((t) => t.testStartDateTime), ...slots.map((s) => s.slot_start_datetime)], now);
   const until = Math.min(to ?? now, now);
 
   let fromBooking = 0;
   const without = new Map(); // job card -> tests in the period without a chamber
   const rows = [];
   for (const t of tests) {
-    const start = time(t.testStartDateTime);
-    const hours = hoursOf(t);
-    const inPeriod = hours > 0 && start < until && start + hours * HOUR > since;
+    const row = runRow(t);
+    const run = runOf(row);
+    const inPeriod = !!run && run.start < until && run.end > since;
     const booking = byId.get(t.slotBookingId);
     const chamber = chamberOf(t, byJc.get(t.jcNumber) || (booking ? [booking] : []));
     if (!chamber.name) {
@@ -70,27 +71,10 @@ async function ts2Usage({ from, to, now = Date.now() }) {
       continue;
     }
     if (chamber.booked && inPeriod) fromBooking += 1;
-    rows.push({ id: t.id, testChamber: chamber.name, startDate: t.testStartDateTime, endDate: t.testEndDateTime, actualTestDuration: hours, unit: "Hours" });
+    rows.push({ ...row, testChamber: chamber.name });
   }
   const usage = machineUsage({ finder, tests: rows, from: since, to, now });
-  const booked = machineUsage({
-    finder,
-    tests: slots.map((s) => ({ id: s.id, testChamber: s.chamber_allotted, startDate: s.slot_start_datetime, endDate: s.slot_end_datetime })),
-    from: since,
-    to,
-    now,
-  });
-  const bookedOf = new Map(booked.chambers.map((c) => [c.id, c]));
-  const withBooked = (c) => {
-    const b = bookedOf.get(c.id);
-    return { ...c, bookings: b?.totalTests || 0, bookedHours: b?.totalRunHours || 0, bookedPercent: b?.utilizationPercent || 0 };
-  };
-  const seen = new Set(usage.chambers.map((c) => c.id));
-  // a chamber that was only booked under a name of its own
-  const onlyBooked = booked.chambers
-    .filter((c) => !seen.has(c.id))
-    .map((c) => ({ ...c, totalTests: 0, totalRunHours: 0, avgTestDuration: 0, firstTestMonth: "", lastTestMonth: "", firstTestDate: null, lastTestDate: null, utilizationPercent: 0, utilizationLevel: "LOW", avgRunHoursPerMonth: 0 }));
-  return { ...usage, chambers: [...usage.chambers, ...onlyBooked].map(withBooked), fromBooking, without };
+  return { ...withBookings(usage, slots, { finder, to, now }), fromBooking, without };
 }
 
 function emiMachinesAPIs(app) {
@@ -104,10 +88,7 @@ function emiMachinesAPIs(app) {
       if (period.error) return res.status(400).json({ error: period.error });
       const usage = await ts2Usage(period);
       const reply = usageReply(usage, req.query.chamber);
-      const total = (key) => Math.round(reply.chambers.reduce((s, c) => s + c[key], 0) * 10) / 10;
       Object.assign(reply.summary, {
-        bookedHours: total("bookedHours"),
-        bookings: total("bookings"),
         chamberFromBooking: usage.fromBooking,
         testsWithoutChamber: [...usage.without.values()].reduce((a, b) => a + b, 0),
         // the latest ten, and how many more

@@ -30,6 +30,8 @@ import {
   TableRow,
   Tabs,
   TextField,
+  ToggleButton,
+  ToggleButtonGroup,
   Tooltip,
   Typography,
 } from "@mui/material";
@@ -42,22 +44,58 @@ import TablePeriodFilter, { usePeriodFilter } from "../../common/TablePeriodFilt
 import SparesTab from "./SparesTab";
 import BreakdownDashboard from "./BreakdownDashboard";
 import { usePaged } from "../Dashboards/dashboardParts";
+import BreakdownDocuments from "./BreakdownDocuments";
+import { ByChamber, ChamberHistoryDialog, PreviousBreakdowns, STATUS_COLORS, breakdownsOf, chamberLabel, fmt, hoursText } from "./ChamberHistory";
 
 export const API = `${serverBaseAddress}/api/ts1`;
 export const errorOf = (e, fallback) => e.response?.data?.error || fallback;
-export const fmt = (d) => (d ? dayjs(d).format("DD MMM YY, HH:mm") : "–");
-const STATUS_COLORS = { open: "error", waiting_parts: "warning", under_repair: "info", closed: "success" };
+export { fmt };
 const toInput = (d) => (d ? dayjs(d).format("YYYY-MM-DDTHH:mm") : "");
-const hoursText = (h) => (h == null ? "–" : h < 48 ? `${h} h` : `${Math.round((h / 24) * 10) / 10} days`);
 
 const EMPTY_PART = { part_name: "", part_no: "", make: "", qty: 1, action: "Replaced", from_stock: false, spare_id: null, unit_cost: "", vendor: "", lead_time_days: "" };
 
+// Chambers first, then the gauges, tapes, sensors... that are in Chamber Calibration too
+const groupOf = (c) => (c.machines.length ? "Chambers" : "Instruments and accessories");
+const inGroups = (chambers) => [...chambers].sort((a, b) => !a.machines.length - !b.machines.length || chamberLabel(a).localeCompare(chamberLabel(b)));
+
+function ChamberPicker({ chambers, value, onChange, ...field }) {
+  const options = useMemo(() => inGroups(chambers), [chambers]);
+  return (
+    <Autocomplete
+      size="small"
+      options={options}
+      groupBy={groupOf}
+      getOptionLabel={chamberLabel}
+      isOptionEqualToValue={(o, v) => o.id === v.id}
+      renderOption={(props, o) => (
+        <li {...props} key={o.id}>
+          {chamberLabel(o)}
+        </li>
+      )}
+      value={options.find((c) => c.id === Number(value)) || null}
+      onChange={(_, c) => onChange(c?.id || "")}
+      renderInput={(p) => <TextField {...p} {...field} />}
+    />
+  );
+}
+
 // One breakdown: what happened, why, and the parts
-function BreakdownDialog({ initial, meta, spares, onClose, onSaved }) {
+function BreakdownDialog({ initial, meta, spares, rows, onClose, onSaved }) {
   const [f, setF] = useState(initial);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
+  const [files, setFiles] = useState(initial.files || []);
+  const [unsaved, setUnsaved] = useState([]); // documents uploaded since the form was opened
+  const [filled, setFilled] = useState(new Set()); // fields the AI filled in, not changed since
+  const put = (k, value) => {
+    setF((x) => ({ ...x, [k]: value, ...(k === "failed_at" ? { failed_at_default: false } : {}) }));
+    setFilled((s) => new Set([...s].filter((x) => x !== k)));
+  };
+  const set = (k) => (e) => put(k, e.target.value);
+  // how a field filled in by the AI looks
+  const mark = (k, helperText = "") => (filled.has(k) ? { color: "info", focused: true, helperText: "From the document, please check" } : { helperText });
+  const chamber = meta.chambers.find((c) => c.id === Number(f.chamber_id));
+  const earlier = useMemo(() => breakdownsOf(chamber, rows, meta.chambers).filter((b) => b.id !== f.id), [chamber, rows, meta.chambers, f.id]);
   const setPart = (i, patch) => setF((x) => ({ ...x, parts: x.parts.map((p, j) => (j === i ? { ...p, ...patch } : p)) }));
   const canSeeCost = meta.me.canSeeCost;
 
@@ -67,12 +105,20 @@ function BreakdownDialog({ initial, meta, spares, onClose, onSaved }) {
     return [...spares].sort((a, b) => fits(b) - fits(a) || a.part_name.localeCompare(b.part_name)).map((s) => ({ ...s, group: fits(s) ? "Fits this chamber" : "Other spare parts" }));
   }, [spares, f.chamber_id]);
 
+  // documents uploaded here belong to nothing when the form is left without saving
+  const cancel = () => {
+    if (saving) return;
+    unsaved.filter((id) => files.some((x) => x.id === id)).forEach((id) => axios.delete(`${API}/breakdown-files/${id}`).catch(() => {}));
+    onClose();
+  };
+
   const save = async () => {
     setSaving(true);
     setError("");
     try {
-      if (f.id) await axios.put(`${API}/breakdowns/${f.id}`, f);
-      else await axios.post(`${API}/breakdowns`, f);
+      const body = { ...f, file_ids: files.map((x) => x.id) };
+      if (f.id) await axios.put(`${API}/breakdowns/${f.id}`, body);
+      else await axios.post(`${API}/breakdowns`, body);
       onSaved(f.status === "closed" ? "Saved. The chamber is back to Good if nothing else is open on it." : "Saved. The chamber is Under Maintenance until this is closed.");
     } catch (e) {
       setError(errorOf(e, "Could not save the breakdown"));
@@ -83,27 +129,21 @@ function BreakdownDialog({ initial, meta, spares, onClose, onSaved }) {
 
   const closing = f.status === "closed";
   return (
-    <Dialog open onClose={() => !saving && onClose()} maxWidth="lg" fullWidth>
+    <Dialog open onClose={cancel} maxWidth="lg" fullWidth>
       <DialogTitle fontWeight={700}>
         {f.id ? "Breakdown" : "Report a breakdown"}
-        <IconButton onClick={onClose} sx={{ position: "absolute", right: 8, top: 8 }}>
+        <IconButton onClick={cancel} sx={{ position: "absolute", right: 8, top: 8 }}>
           <CloseIcon />
         </IconButton>
       </DialogTitle>
       <DialogContent dividers>
+        <BreakdownDocuments files={files} setFiles={setFiles} form={f} setForm={setF} setFilled={setFilled} chambers={meta.chambers} onUploaded={(ids) => setUnsaved((l) => [...l, ...ids])} />
         <Grid container spacing={2}>
           <Grid item xs={12} md={5}>
-            <TextField select required fullWidth size="small" label="Chamber" value={f.chamber_id} onChange={set("chamber_id")}>
-              {meta.chambers.map((c) => (
-                <MenuItem key={c.id} value={c.id}>
-                  {c.chamber_name}
-                  {c.chamber_id ? ` (${c.chamber_id})` : ""}
-                </MenuItem>
-              ))}
-            </TextField>
+            <ChamberPicker required label="Chamber" chambers={meta.chambers} value={f.chamber_id} onChange={(id) => put("chamber_id", id)} {...mark("chamber_id")} />
           </Grid>
           <Grid item xs={12} sm={6} md={4}>
-            <TextField required fullWidth size="small" type="datetime-local" label="Broke down on" InputLabelProps={{ shrink: true }} value={f.failed_at} onChange={set("failed_at")} />
+            <TextField required fullWidth size="small" type="datetime-local" label="Broke down on" InputLabelProps={{ shrink: true }} value={f.failed_at} onChange={set("failed_at")} {...mark("failed_at")} />
           </Grid>
           <Grid item xs={12} sm={6} md={3}>
             <TextField select fullWidth size="small" label="Status" value={f.status} onChange={set("status")}>
@@ -114,8 +154,13 @@ function BreakdownDialog({ initial, meta, spares, onClose, onSaved }) {
               ))}
             </TextField>
           </Grid>
+          {chamber && (
+            <Grid item xs={12}>
+              <PreviousBreakdowns key={chamber.id} chamber={chamber} list={earlier} />
+            </Grid>
+          )}
           <Grid item xs={12} sm={4}>
-            <TextField select required fullWidth size="small" label="Kind of failure" value={f.category} onChange={set("category")}>
+            <TextField select required fullWidth size="small" label="Kind of failure" value={f.category} onChange={set("category")} {...mark("category")}>
               {meta.categories.map((c) => (
                 <MenuItem key={c} value={c}>
                   {c}
@@ -157,23 +202,23 @@ function BreakdownDialog({ initial, meta, spares, onClose, onSaved }) {
             <TextField fullWidth size="small" label="Test running at the time" value={f.test_name || ""} onChange={set("test_name")} />
           </Grid>
           <Grid item xs={12}>
-            <TextField required fullWidth multiline minRows={2} size="small" label="What happened" placeholder="e.g. Temperature stopped reaching -40 °C, alarm E12" value={f.symptom} onChange={set("symptom")} />
+            <TextField required fullWidth multiline minRows={2} size="small" label="What happened" placeholder="e.g. Temperature stopped reaching -40 °C, alarm E12" value={f.symptom} onChange={set("symptom")} {...mark("symptom")} />
           </Grid>
           <Grid item xs={12} md={6}>
-            <TextField required={closing} fullWidth multiline minRows={2} size="small" label="Why it happened (root cause)" value={f.root_cause || ""} onChange={set("root_cause")} />
+            <TextField required={closing} fullWidth multiline minRows={2} size="small" label="Why it happened (root cause)" value={f.root_cause || ""} onChange={set("root_cause")} {...mark("root_cause")} />
           </Grid>
           <Grid item xs={12} md={6}>
-            <TextField required={closing} fullWidth multiline minRows={2} size="small" label="Action taken" value={f.action_taken || ""} onChange={set("action_taken")} />
+            <TextField required={closing} fullWidth multiline minRows={2} size="small" label="Action taken" value={f.action_taken || ""} onChange={set("action_taken")} {...mark("action_taken")} />
           </Grid>
           <Grid item xs={12} sm={4}>
-            <TextField required={closing} disabled={!closing} helperText={closing ? "" : "Filled in when closing"} fullWidth size="small" type="datetime-local" label="Repaired on" InputLabelProps={{ shrink: true }} value={f.repaired_at || ""} onChange={set("repaired_at")} />
+            <TextField required={closing} disabled={!closing} fullWidth size="small" type="datetime-local" label="Repaired on" InputLabelProps={{ shrink: true }} value={f.repaired_at || ""} onChange={set("repaired_at")} {...(closing ? mark("repaired_at") : { helperText: filled.has("repaired_at") ? "From the document. Set the status to Closed to use it" : "Filled in when closing" })} />
           </Grid>
           <Grid item xs={12} sm={4}>
-            <TextField fullWidth size="small" label="Vendor / service engineer" value={f.vendor || ""} onChange={set("vendor")} />
+            <TextField fullWidth size="small" label="Vendor / service engineer" value={f.vendor || ""} onChange={set("vendor")} {...mark("vendor")} />
           </Grid>
           {canSeeCost && (
             <Grid item xs={12} sm={4}>
-              <TextField fullWidth size="small" type="number" label="Labour / service cost (₹)" value={f.labour_cost ?? ""} onChange={set("labour_cost")} />
+              <TextField fullWidth size="small" type="number" label="Labour / service cost (₹)" value={f.labour_cost ?? ""} onChange={set("labour_cost")} {...mark("labour_cost")} />
             </Grid>
           )}
         </Grid>
@@ -198,18 +243,18 @@ function BreakdownDialog({ initial, meta, spares, onClose, onSaved }) {
                   <TableCell sx={{ minWidth: 240 }}>Part</TableCell>
                   <TableCell>Part no.</TableCell>
                   <TableCell>Make</TableCell>
-                  <TableCell sx={{ width: 80 }}>Qty</TableCell>
+                  <TableCell sx={{ minWidth: 90 }}>Qty</TableCell>
                   <TableCell sx={{ width: 120 }}>Done</TableCell>
                   <TableCell align="center">From stock</TableCell>
                   <TableCell>Vendor</TableCell>
                   <TableCell sx={{ width: 90 }}>Days to get</TableCell>
-                  {canSeeCost && <TableCell sx={{ width: 100 }}>Unit cost ₹</TableCell>}
+                  {canSeeCost && <TableCell sx={{ minWidth: 130 }}>Unit cost ₹</TableCell>}
                   <TableCell />
                 </TableRow>
               </TableHead>
               <TableBody>
                 {f.parts.map((p, i) => (
-                  <TableRow key={p.id || `new-${i}`}>
+                  <TableRow key={p.id || `new-${i}`} sx={p.from_ai ? { bgcolor: "#e8f3fc" } : undefined}>
                     <TableCell>
                       <Autocomplete
                         freeSolo
@@ -283,6 +328,11 @@ function BreakdownDialog({ initial, meta, spares, onClose, onSaved }) {
             </Table>
           </TableContainer>
         )}
+        {f.parts.some((p) => p.from_ai) && (
+          <Typography variant="caption" color="text.secondary">
+            Blue rows come from the document. Tick &quot;From stock&quot; if the part was taken from your spare parts.
+          </Typography>
+        )}
         {error && (
           <Alert severity="error" sx={{ mt: 2 }}>
             {error}
@@ -290,7 +340,7 @@ function BreakdownDialog({ initial, meta, spares, onClose, onSaved }) {
         )}
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose} disabled={saving} color="inherit">
+        <Button onClick={cancel} disabled={saving} color="inherit">
           Cancel
         </Button>
         <Button variant="contained" onClick={save} disabled={saving}>
@@ -312,7 +362,7 @@ async function exportExcel() {
     data.breakdowns.map((b) => ({
       Chamber: b.chamber_name, "Chamber ID": b.chamber_code || "", "Broke down on": fmt(b.failed_at), "Reported by": b.reported_by, Status: b.status_label, Kind: b.category,
       "What happened": b.symptom, "Root cause": b.root_cause || "", "Action taken": b.action_taken || "", "Repaired on": b.repaired_at ? fmt(b.repaired_at) : "", "Downtime (hours)": b.downtime_hours,
-      "Job card": b.jc_number || "", Test: b.test_name || "", Vendor: b.vendor || "", ...(cost ? { "Labour cost": b.labour_cost ?? "" } : {}),
+      "Job card": b.jc_number || "", Test: b.test_name || "", Vendor: b.vendor || "", Documents: (b.files || []).map((x) => x.name).join(", "), ...(cost ? { "Labour cost": b.labour_cost ?? "" } : {}),
     })),
   );
   add(
@@ -347,7 +397,10 @@ export default function ChamberBreakdowns() {
   const [spares, setSpares] = useState([]);
   const [error, setError] = useState("");
   const [editing, setEditing] = useState(null);
-  const [status, setStatus] = useState("active");
+  // a chamber chosen: also its closed breakdowns
+  const [status, setStatus] = useState(params.get("chamber") ? "all" : "active");
+  const [view, setView] = useState("list"); // or "chamber": one line per chamber
+  const [history, setHistory] = useState(null); // the chamber whose history is open
   // period (breakdown date), year, month, date range and search
   const pf = usePeriodFilter();
   const chamberId = Number(params.get("chamber")) || "";
@@ -364,17 +417,25 @@ export default function ChamberBreakdowns() {
   }, []);
   useEffect(load, [load]);
 
-  const shown = rows.filter((b) => {
-    if (chamberId && b.chamber_id !== chamberId) return false;
-    if (status === "active" && b.status === "closed") return false;
-    if (status !== "active" && status !== "all" && b.status !== status) return false;
+  const pickChamber = (id) => {
+    setParams(id ? { chamber: String(id) } : {});
+    if (id) setStatus("all");
+  };
+  const chamber = meta?.chambers.find((c) => c.id === chamberId);
+  const ofChamber = chamber ? new Set(breakdownsOf(chamber, rows, meta.chambers).map((b) => b.id)) : null;
+  const found = rows.filter((b) => {
     if (!pf.inPeriod(b.failed_at)) return false;
-    return pf.matches([b.chamber_name, b.chamber_code, b.symptom, b.category, b.root_cause, b.jc_number, ...b.parts.map((p) => p.part_name)]);
+    return pf.matches([b.chamber_name, b.chamber_code, b.symptom, b.category, b.root_cause, b.action_taken, b.vendor, b.jc_number, ...b.parts.map((p) => p.part_name), ...(b.files || []).map((x) => x.name)]);
+  });
+  const shown = found.filter((b) => {
+    if (ofChamber && !ofChamber.has(b.id)) return false;
+    if (status === "active" && b.status === "closed") return false;
+    return status === "active" || status === "all" || b.status === status;
   });
 
   const { pageRows, pager } = usePaged(shown, 25);
 
-  const startNew = () => setEditing({ chamber_id: chamberId, failed_at: dayjs().format("YYYY-MM-DDTHH:mm"), status: "open", category: "", symptom: "", parts: [] });
+  const startNew = (id = chamberId) => setEditing({ chamber_id: id, failed_at: dayjs().format("YYYY-MM-DDTHH:mm"), failed_at_default: true, status: "open", category: "", symptom: "", parts: [] });
   const startEdit = (b) => setEditing({ ...b, failed_at: toInput(b.failed_at), repaired_at: toInput(b.repaired_at), parts: b.parts.map((p) => ({ ...p })) });
   const remove = async (b, e) => {
     e.stopPropagation();
@@ -397,7 +458,6 @@ export default function ChamberBreakdowns() {
       </Box>
     );
   }
-  const chamber = meta.chambers.find((c) => c.id === chamberId);
 
   return (
     <Paper sx={{ p: { xs: 1.5, md: 2.5 } }}>
@@ -413,7 +473,7 @@ export default function ChamberBreakdowns() {
         <Button variant="outlined" startIcon={<FileDownloadIcon />} onClick={doExport}>
           Export Excel
         </Button>
-        <Button variant="contained" color="error" startIcon={<AddIcon />} onClick={startNew}>
+        <Button variant="contained" color="error" startIcon={<AddIcon />} onClick={() => startNew()}>
           Report a breakdown
         </Button>
       </Stack>
@@ -430,6 +490,14 @@ export default function ChamberBreakdowns() {
             <TablePeriodFilter pf={pf} dateLabel="breakdown date" searchPlaceholder="Chamber, symptom, cause, JC, part…" />
           </Box>
           <Stack direction="row" gap={1} flexWrap="wrap" alignItems="center" mb={1.5}>
+            <ToggleButtonGroup size="small" exclusive value={view} onChange={(_, v) => v && setView(v)} aria-label="View">
+              <ToggleButton value="list">List</ToggleButton>
+              <ToggleButton value="chamber">By chamber</ToggleButton>
+            </ToggleButtonGroup>
+            <Box sx={{ width: { xs: "100%", sm: 300 } }}>
+              <ChamberPicker label="Chamber" placeholder="All chambers" InputLabelProps={{ shrink: true }} chambers={meta.chambers} value={chamberId} onChange={pickChamber} />
+            </Box>
+            {view === "list" && (
             <TextField select size="small" label="Show" value={status} onChange={(e) => setStatus(e.target.value)} sx={{ minWidth: 170 }}>
               <MenuItem value="active">Not closed</MenuItem>
               <MenuItem value="all">All</MenuItem>
@@ -439,9 +507,16 @@ export default function ChamberBreakdowns() {
                 </MenuItem>
               ))}
             </TextField>
-            {chamber && <Chip label={`Chamber: ${chamber.chamber_name}`} onDelete={() => setParams({})} />}
+            )}
+            {chamber && (
+              <Button size="small" onClick={() => setHistory(chamber)}>
+                History of {chamber.chamber_id || chamber.chamber_name}
+              </Button>
+            )}
           </Stack>
-          {shown.length === 0 ? (
+          {view === "chamber" ? (
+            <ByChamber rows={found} chambers={meta.chambers} chamberId={chamberId} onPick={setHistory} />
+          ) : shown.length === 0 ? (
             <Typography variant="body2" color="text.secondary" py={3}>
               No breakdowns to show.
             </Typography>
@@ -466,7 +541,14 @@ export default function ChamberBreakdowns() {
                       <TableCell>{b.chamber_code || b.chamber_name}</TableCell>
                       <TableCell>{fmt(b.failed_at)}</TableCell>
                       <TableCell>{b.category}</TableCell>
-                      <TableCell sx={{ maxWidth: 320 }}>{b.symptom}</TableCell>
+                      <TableCell sx={{ maxWidth: 320 }}>
+                        {b.symptom}
+                        {b.files?.length > 0 && (
+                          <Typography variant="caption" color="text.secondary" display="block">
+                            {b.files.length} document{b.files.length > 1 ? "s" : ""}
+                          </Typography>
+                        )}
+                      </TableCell>
                       <TableCell>{b.parts.map((p) => `${p.part_name} × ${p.qty}`).join(", ") || "–"}</TableCell>
                       <TableCell>{hoursText(b.downtime_hours)}</TableCell>
                       <TableCell>
@@ -485,17 +567,29 @@ export default function ChamberBreakdowns() {
               </Table>
             </TableContainer>
           )}
-          {pager}
+          {view === "list" && pager}
         </>
       )}
       {tab === "spares" && <SparesTab spares={spares} meta={meta} onChanged={load} />}
       {tab === "dashboard" && meta.me.isAdmin && <BreakdownDashboard onExport={exportExcel} />}
 
+      {history && !editing && (
+        <ChamberHistoryDialog
+          chamber={history}
+          // the whole history, whatever period or search is chosen on the page
+          list={breakdownsOf(history, rows, meta.chambers)}
+          note={found.length < rows.length ? "All breakdowns of this chamber, also those outside the period or search chosen on the page." : ""}
+          onOpen={startEdit}
+          onReport={() => startNew(history.id)}
+          onClose={() => setHistory(null)}
+        />
+      )}
       {editing && (
         <BreakdownDialog
           initial={editing}
           meta={meta}
           spares={spares}
+          rows={rows}
           onClose={() => setEditing(null)}
           onSaved={(msg) => {
             setEditing(null);

@@ -43,7 +43,63 @@ export const PROCESS_HELP = {
   ],
 };
 
+const RUN_HOURS_HELP = (ts2) => ({
+  title: ts2 ? "TS2 Machine Utilization" : "Chamber Run Hours",
+  summary: "How long each chamber ran and how much of the time it was in use. \"How is this calculated?\" on the page shows the calculation with one of your own chambers.",
+  sections: [
+    {
+      heading: "Utilization",
+      points: [
+        "Utilization % = hours the chamber was running ÷ all hours in the period × 100. Example: 180 hours of tests in a month of 30 days (720 hours) is 25%.",
+        "A period counts 24 hours a day, also nights and Sundays. A chamber used 8 hours every day shows 33%.",
+        "Tests in a chamber at the same time count once in the utilization.",
+        "Levels: OVER 85% and more, HIGH 70 to 85%, GOOD 50 to 70%, MOD 30 to 50%, LOW below 30%.",
+        "Hold the mouse on a percentage to see its calculation.",
+      ],
+    },
+    {
+      heading: "Run hours",
+      points: [
+        "They are the Actual Test Duration of the tests in the job cards, counted from the start of the test.",
+        "Without an actual duration in hours, the time from start to end is counted. \"Check in the job cards\" lists these tests, and the ones whose actual duration is longer than from start to end.",
+        ts2 ? "Choose the Chamber / Machine of every test in the job card. Without it the chamber of the slot booking is used." : "Chambers shown: choose which chambers are on the page. Instruments are left out to start with.",
+      ],
+    },
+    {
+      heading: "Booked hours",
+      points: [
+        "They are the hours booked in the slot booking, up to now. Bookings in the future are not counted yet.",
+      ],
+    },
+  ],
+});
+
 export const PAGE_HELP = {
+  chamber_run_hours: RUN_HOURS_HELP(false),
+  emi_utilization: RUN_HOURS_HELP(true),
+  chamber_breakdowns: {
+    title: "Breakdowns & Spares",
+    summary: "What broke, why, what it took to fix, and the spare parts in stock.",
+    sections: [
+      {
+        heading: "Breakdowns",
+        points: [
+          "Report a breakdown when it happens. The chamber is Under Maintenance, and out of the slot booking, until its last open breakdown is closed.",
+          "List shows the breakdowns one by one; By chamber shows each chamber with its number of breakdowns and downtime. Click a chamber to see its history.",
+          "Choosing the chamber on the form shows its other breakdowns: what failed, why and what was done.",
+        ],
+      },
+      {
+        heading: "Documents and the AI",
+        points: [
+          "Upload the service report, invoice or delivery note on the form. The lab's own AI reads it and fills in the empty fields and the parts; nothing leaves the lab.",
+          "Fields filled in by the AI are marked. Check them before saving: nothing is saved until you press Save. Where the form already says something else, you choose which one to keep.",
+          "It reads PDF, Word (.docx), Excel (.xlsx) and text files. Scanned PDFs and photos are kept with the breakdown but can't be read yet.",
+          "Documents can show prices, so only Administration, the Lab Manager and the person who uploaded a document can open it.",
+        ],
+      },
+    ],
+  },
   sales_leads: {
     title: "Leads & Follow-ups",
     summary: "Every possible customer in one list: the leads you add yourself and the enquiries that arrive by email. You see the leads you added or handle, and new enquiries nobody handles yet. Administration sees everyone's, and can let a department see the leads and quotations of all its people, or everyone's (Users & Access, Departments).",

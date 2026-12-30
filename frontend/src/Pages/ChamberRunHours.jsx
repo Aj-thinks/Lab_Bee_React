@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import {
   Box,
   Card,
@@ -13,7 +13,6 @@ import {
   Select,
   MenuItem,
   Avatar,
-  Chip,
 } from "@mui/material";
 import {
   Speed,
@@ -26,17 +25,6 @@ import {
   BuildCircle,
   EventAvailable,
 } from "@mui/icons-material";
-import { DataGrid } from "@mui/x-data-grid";
-import {
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip as RechartsTooltip,
-  ResponsiveContainer,
-  Cell,
-} from "recharts";
 import axios from "axios";
 import { serverBaseAddress } from "./APIPage";
 import { toast } from "react-toastify";
@@ -46,47 +34,10 @@ import DateRangeFilter from "../common/DateRangeFilter";
 import dayjs from "dayjs";
 import EmptyCard from "../common/EmptyCard";
 import * as XLSX from "xlsx";
-
-// Reusable Components
-const UtilizationChip = ({ utilizationPercent, level }) => {
-  const getUtilizationConfig = (util, level) => {
-    const configs = {
-      OVER: { color: "#ffffff", bgColor: "#d32f2f", label: "OVER" },
-      HIGH: { color: "#ffffff", bgColor: "#f57c00", label: "HIGH" },
-      GOOD: { color: "#ffffff", bgColor: "#388e3c", label: "GOOD" },
-      MOD: { color: "#ffffff", bgColor: "#1976d2", label: "MOD" },
-      LOW: { color: "#ffffff", bgColor: "#757575", label: "LOW" },
-    };
-    return configs[level] || configs.LOW;
-  };
-
-  const config = getUtilizationConfig(utilizationPercent, level);
-
-  return (
-    <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-      <Chip
-        label={`${utilizationPercent}%`}
-        sx={{
-          color: config.color,
-          backgroundColor: config.bgColor,
-          fontWeight: "bold",
-          fontSize: "0.75rem",
-        }}
-        size="small"
-      />
-      <Typography
-        variant="caption"
-        sx={{
-          color: config.bgColor,
-          fontWeight: "bold",
-          fontSize: "0.65rem",
-        }}
-      >
-        {config.label}
-      </Typography>
-    </Box>
-  );
-};
+import ChamberDisplayFilter from "../Slotbook/ChamberDisplayFilter";
+import { HoursToCheck, RunHoursHelp } from "./RunHoursHelp";
+import RunHoursCharts from "./RunHoursCharts";
+import RunHoursTable from "./RunHoursTable";
 
 /** Run hours and utilisation per chamber: TS1 (/chamber_run_hours) and TS2 (/emi_utilization) */
 const ChamberRunHours = ({ lab = "TS1" }) => {
@@ -104,14 +55,12 @@ const ChamberRunHours = ({ lab = "TS1" }) => {
   // Search state
   const [searchInputText, setSearchInputText] = useState("");
 
-  // Pagination state for DataGrid
-  const [paginationModel, setPaginationModel] = useState({
-    page: 0,
-    pageSize: 25,
-  });
+  // a slow answer for an earlier choice must not replace the one asked for last
+  const asked = useRef(0);
 
   // Fetch lifetime data with date range and chamber filtering
   const fetchLifetimeData = useCallback(async () => {
+    const no = ++asked.current;
     try {
       setLoading(true);
       setError(null);
@@ -134,18 +83,19 @@ const ChamberRunHours = ({ lab = "TS1" }) => {
         `${serverBaseAddress}/api/${ts2 ? "emi/machine-usage" : "chamber-lifetime-totals"}?${params.toString()}`,
       );
 
-      if (response.status === 200) {
+      if (no === asked.current) {
         setData(response.data);
         setFilteredChambers(response.data.chambers || []);
       }
     } catch (error) {
+      if (no !== asked.current) return;
       console.error("Error fetching lifetime data:", error);
       setError(
         error.response?.data?.error || "Failed to fetch chamber lifetime data",
       );
       toast.error("Failed to fetch chamber data");
     } finally {
-      setLoading(false);
+      if (no === asked.current) setLoading(false);
     }
   }, [ts2, selectedChamber, dateRange.startDate, dateRange.endDate]);
 
@@ -167,179 +117,6 @@ const ChamberRunHours = ({ lab = "TS1" }) => {
       setFilteredChambers(filtered);
     }
   }, [searchInputText, data]);
-
-  // DataGrid columns with utilization percentage instead of days active
-  const columns = [
-    {
-      field: "serialNumbers",
-      headerName: "SL No",
-      width: 80,
-      align: "center",
-      headerAlign: "center",
-      headerClassName: "custom-header-color",
-    },
-    {
-      field: "name",
-      headerName: "Chamber Name",
-      width: 150,
-      align: "center",
-      headerAlign: "center",
-      headerClassName: "custom-header-color",
-      renderCell: (params) => (
-        <Typography variant="body2" fontWeight="bold" color="primary.main">
-          {params.value}
-          {!params.row.listed && (
-            <Typography variant="caption" color="text.secondary" component="span">
-              {" "}
-              {ts2 ? "(not in the slot booking list)" : "(not in Chamber Specs)"}
-            </Typography>
-          )}
-        </Typography>
-      ),
-    },
-    {
-      field: "totalRunHours",
-      headerName: "Total Run Hours",
-      width: 150,
-      align: "center",
-      headerAlign: "center",
-      headerClassName: "custom-header-color",
-      renderCell: (params) => (
-        <Typography variant="body2" fontWeight="bold" color="success.main">
-          {params.value}h
-        </Typography>
-      ),
-    },
-    {
-      field: "totalTests",
-      headerName: "Total Tests",
-      width: 120,
-      align: "center",
-      headerAlign: "center",
-      headerClassName: "custom-header-color",
-      renderCell: (params) => (
-        <Typography variant="body2" fontWeight="bold">
-          {params.value}
-        </Typography>
-      ),
-    },
-    {
-      field: "avgTestDuration",
-      headerName: "Avg Test Duration",
-      width: 150,
-      align: "center",
-      headerAlign: "center",
-      headerClassName: "custom-header-color",
-      renderCell: (params) => (
-        <Typography variant="body2" fontWeight="medium">
-          {params.value}h
-        </Typography>
-      ),
-    },
-    {
-      field: "firstTestDate",
-      headerName: "First Test",
-      width: 120,
-      align: "center",
-      headerAlign: "center",
-      headerClassName: "custom-header-color",
-      renderCell: (params) => (
-        <Typography variant="body2">{params.row.firstTestMonth}</Typography>
-      ),
-    },
-    {
-      field: "lastTestDate",
-      headerName: "Last Test",
-      width: 120,
-      align: "center",
-      headerAlign: "center",
-      headerClassName: "custom-header-color",
-      renderCell: (params) => (
-        <Typography variant="body2">{params.row.lastTestMonth}</Typography>
-      ),
-    },
-    {
-      field: "utilizationPercent",
-      headerName: "Chamber Utilization %",
-      width: 180,
-      align: "center",
-      headerAlign: "center",
-      headerClassName: "custom-header-color",
-      renderCell: (params) => (
-        <UtilizationChip
-          utilizationPercent={params.value}
-          level={params.row.utilizationLevel}
-        />
-      ),
-    },
-    ...(ts2
-      ? [
-          {
-            field: "bookedHours",
-            headerName: "Booked Hours",
-            description: "Hours booked in the TS2 slot booking, up to now (number of bookings)",
-            width: 150,
-            align: "center",
-            headerAlign: "center",
-            headerClassName: "custom-header-color",
-            renderCell: (params) => (
-              <Typography variant="body2" color={params.value ? "text.primary" : "text.secondary"}>
-                {params.value ? `${params.value}h (${params.row.bookings})` : "–"}
-              </Typography>
-            ),
-          },
-          {
-            field: "bookedPercent",
-            headerName: "Booked %",
-            description: "Share of the period the chamber was booked",
-            width: 120,
-            align: "center",
-            headerAlign: "center",
-            headerClassName: "custom-header-color",
-            renderCell: (params) => <Typography variant="body2">{`${params.value}%`}</Typography>,
-          },
-        ]
-      : [
-    {
-      field: "downtimeHours",
-      headerName: "Downtime",
-      description: "Hours broken down, from Breakdowns & Spares",
-      width: 130,
-      align: "center",
-      headerAlign: "center",
-      headerClassName: "custom-header-color",
-      renderCell: (params) => (
-        <Typography variant="body2" color={params.value ? "error.main" : "text.secondary"}>
-          {params.value ? `${params.value}h (${params.row.breakdowns})` : "–"}
-        </Typography>
-      ),
-    },
-    {
-      field: "availabilityPercent",
-      headerName: "Availability %",
-      width: 140,
-      align: "center",
-      headerAlign: "center",
-      headerClassName: "custom-header-color",
-      renderCell: (params) => (
-        <Typography variant="body2">{params.value == null ? "–" : `${params.value}%`}</Typography>
-      ),
-    },
-        ]),
-    {
-      field: "avgRunHoursPerMonth",
-      headerName: "Avg Hours/Month",
-      width: 150,
-      align: "center",
-      headerAlign: "center",
-      headerClassName: "custom-header-color",
-      renderCell: (params) => (
-        <Typography variant="body2" color="info.main">
-          {params.value}h
-        </Typography>
-      ),
-    },
-  ];
 
   // Event handlers
 
@@ -379,6 +156,15 @@ const ChamberRunHours = ({ lab = "TS1" }) => {
     toast.success("Date range applied successfully");
   };
 
+  // TS1: the machines shown on this page, the same for everyone (chambers only, until changed)
+  const saveShown = async (hidden) => {
+    const keys = data.machines.map((m) => m.key);
+    const res = await axios.put(`${serverBaseAddress}/api/chamber-run-hours/shown`, { keys, hidden });
+    if (hidden.includes(selectedChamber)) setSelectedChamber("all");
+    else fetchLifetimeData();
+    return res.data.hidden;
+  };
+
   const handleClearDateRange = () => {
     setDateRange({ startDate: "", endDate: "" });
     toast.info("Date range cleared");
@@ -398,10 +184,16 @@ const ChamberRunHours = ({ lab = "TS1" }) => {
       "Avg Test Duration": chamber.avgTestDuration,
       "First Test": chamber.firstTestMonth,
       "Last Test": chamber.lastTestMonth,
+      "Hours running (overlaps once)": chamber.busyHours,
+      "Hours in the period": data?.summary?.dateRange?.availableHours,
       "Utilization %": chamber.utilizationPercent,
       "Utilization Level": chamber.utilizationLevel,
+      "Bookings": chamber.bookings,
+      "Booked hours": chamber.bookedHours,
+      "Booked %": chamber.bookedPercent,
+      "Booked without a test (hours)": chamber.bookedUnusedHours,
       ...(ts2
-        ? { "Bookings": chamber.bookings, "Booked hours": chamber.bookedHours, "Booked %": chamber.bookedPercent }
+        ? {}
         : {
             "Breakdowns": chamber.breakdowns,
             "Downtime (hours)": chamber.downtimeHours,
@@ -437,18 +229,6 @@ const ChamberRunHours = ({ lab = "TS1" }) => {
     setSearchInputText("");
   };
 
-  // Add serial numbers to rows
-  const addSerialNumbersToRows = (data) => {
-    return data.map((item, index) => ({
-      ...item,
-      serialNumbers: index + 1,
-      id: item.id || item.name || `chamber-${index}`,
-    }));
-  };
-
-  const chamberTableWithSerialNumbers =
-    addSerialNumbersToRows(filteredChambers);
-
   // Get available chamber options from loaded data
   // (every chamber, also while one is selected)
   const availableChamberOptions = data?.options || [];
@@ -461,6 +241,7 @@ const ChamberRunHours = ({ lab = "TS1" }) => {
     avgRunHoursPerChamber: 0,
     avgUtilization: 0,
   };
+  const since = summary.dateRange ? dayjs(summary.dateRange.start).format("DD MMM YYYY") : "the start";
   const hasActiveDateFilter = Boolean(dateRange.startDate || dateRange.endDate);
 
   const emptyStateMessage = searchInputText
@@ -468,45 +249,6 @@ const ChamberRunHours = ({ lab = "TS1" }) => {
     : hasActiveDateFilter
       ? "No data available for the selected date range"
       : "No chamber data found for selected criteria";
-
-  // Prepare chart data
-  const topChambersData = filteredChambers.slice(0, 10).map((chamber) => ({
-    name: chamber.name,
-    hours: chamber.totalRunHours,
-  }));
-
-  const utilizationDistributionData = [
-    {
-      level: "OVER",
-      count: filteredChambers.filter((c) => c.utilizationLevel === "OVER")
-        .length,
-      color: "#d32f2f",
-    },
-    {
-      level: "HIGH",
-      count: filteredChambers.filter((c) => c.utilizationLevel === "HIGH")
-        .length,
-      color: "#f57c00",
-    },
-    {
-      level: "GOOD",
-      count: filteredChambers.filter((c) => c.utilizationLevel === "GOOD")
-        .length,
-      color: "#388e3c",
-    },
-    {
-      level: "MOD",
-      count: filteredChambers.filter((c) => c.utilizationLevel === "MOD")
-        .length,
-      color: "#1976d2",
-    },
-    {
-      level: "LOW",
-      count: filteredChambers.filter((c) => c.utilizationLevel === "LOW")
-        .length,
-      color: "#757575",
-    },
-  ];
 
   // only the first time: later the filters stay in place while the figures load
   if (loading && !data) {
@@ -528,7 +270,8 @@ const ChamberRunHours = ({ lab = "TS1" }) => {
   return (
     <Box sx={{ p: 2 }}>
       {/* Header */}
-      <Box sx={{ mb: 3 }}>
+      <Box sx={{ mb: 3, display: "flex", gap: 2, alignItems: "flex-start", flexDirection: { xs: "column-reverse", sm: "row" }, textAlign: "left" }}>
+        <Box sx={{ flex: 1, minWidth: 0 }}>
         <Typography
           variant="h5"
           sx={{ mb: 1, fontWeight: "bold", color: "#003366" }}
@@ -542,22 +285,25 @@ const ChamberRunHours = ({ lab = "TS1" }) => {
         </Typography>
         <Typography variant="caption" color="text.secondary">
           {ts2
-            ? "Run hours are those of the tests in the TS2 job cards; a test without a chamber counts for the one in the job card's slot booking. Only the hours inside the period, up to now, count. "
-            : "Names of the same chamber (TCC-1, TCC-01) are added together, and a test on VIB-1 & VIB-2 counts for both. Only the hours inside the period count. "}
+            ? "Run hours are the actual test durations in the TS2 job cards; a test without a chamber counts for the one in the job card's slot booking. Only the hours inside the period, up to now, count. "
+            : "Run hours are the actual test durations in the TS1 job cards. Names of the same chamber (TCC-1, TCC-01) are added together, and a test on VIB-1 & VIB-2 counts for both. Only the hours inside the period count. "}
           Utilization: the share of the period the chamber was running; tests in it at the same time count once.
-          {summary.testsWithoutStart
-            ? ` ${summary.testsWithoutStart} test(s) with a duration but no start date are not counted.`
-            : ""}
         </Typography>
+        </Box>
+        <Box sx={{ flexShrink: 0, alignSelf: { xs: "flex-end", sm: "flex-start" } }}>
+          <RunHoursHelp ts2={ts2} summary={summary} chambers={data?.chambers} />
+        </Box>
       </Box>
 
       {ts2 && summary.testsWithoutChamber > 0 && (
-        <Alert severity="warning" sx={{ mb: 3 }}>
+        <Alert severity="warning" sx={{ mb: 3, textAlign: "left" }}>
           {summary.testsWithoutChamber} test(s) in this period are not counted: no chamber is chosen in the job card and no slot booking tells it. Choose the
           Chamber / Machine in Tests Performed of these job cards: {summary.jobcardsWithoutChamber.join(", ")}
           {summary.moreWithoutChamber ? ` and ${summary.moreWithoutChamber} more` : ""}
         </Alert>
       )}
+
+      <HoursToCheck summary={data?.summary} />
 
       {error && (
         <Alert severity="error" sx={{ mb: 3 }}>
@@ -576,20 +322,20 @@ const ChamberRunHours = ({ lab = "TS1" }) => {
             subtitle={
               hasActiveDateFilter
                 ? "For selected period"
-                : "All active chambers, also idle ones"
+                : `${(data?.chambers || []).filter((c) => c.totalTests).length} of them ran a test`
             }
           />
         </Grid>
         <Grid item xs={12} sm={6} md>
           <KPICard
             title="Total Run Hours"
-            value={`${summary.totalRunHours}h`}
+            value={hoursText(summary.totalRunHours)}
             icon={<CalendarToday />}
             color="#4caf50"
             subtitle={
               hasActiveDateFilter
                 ? `${summary?.dateRange?.totalDays || 0} days period`
-                : "Since inception"
+                : `Since ${since}`
             }
           />
         </Grid>
@@ -599,23 +345,29 @@ const ChamberRunHours = ({ lab = "TS1" }) => {
             value={`${summary.avgUtilization || 0}%`}
             icon={<Speed />}
             color="#2196f3"
-            subtitle="Of 24 hours a day, all chambers"
+            subtitle="Hours running ÷ 24 hours a day"
           />
         </Grid>
         <Grid item xs={12} sm={6} md>
           <KPICard
-            title={ts2 ? "Booked Hours" : "Total Downtime"}
-            value={`${(ts2 ? summary.bookedHours : summary.downtimeHours) || 0}h`}
-            icon={ts2 ? <EventAvailable /> : <BuildCircle />}
-            color={ts2 ? "#7b1fa2" : "#d32f2f"}
-            subtitle={
-              ts2 ? `${summary.bookings || 0} slot bookings` :
-              summary.avgAvailability == null
-                ? "From Breakdowns & Spares"
-                : `Average availability ${summary.avgAvailability}%`
-            }
+            title="Booked Hours"
+            value={hoursText(summary.bookedHours)}
+            icon={<EventAvailable />}
+            color="#7b1fa2"
+            subtitle={`${summary.bookings || 0} slot bookings, up to now`}
           />
         </Grid>
+        {!ts2 && (
+          <Grid item xs={12} sm={6} md>
+            <KPICard
+              title="Total Downtime"
+              value={hoursText(summary.downtimeHours)}
+              icon={<BuildCircle />}
+              color="#d32f2f"
+              subtitle={summary.avgAvailability == null ? "From Breakdowns & Spares" : `Average availability ${summary.avgAvailability}%`}
+            />
+          </Grid>
+        )}
         <Grid item xs={12} sm={6} md>
           <KPICard
             title="Total Tests"
@@ -625,11 +377,17 @@ const ChamberRunHours = ({ lab = "TS1" }) => {
             subtitle={
               hasActiveDateFilter
                 ? "For selected period"
-                : "All time tests"
+                : `Since ${since}`
             }
           />
         </Grid>
       </Grid>
+
+      {searchInputText && (
+        <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: -2, mb: 2, textAlign: "left" }}>
+          The figures above are of all chambers shown, not only the ones searched for.
+        </Typography>
+      )}
 
       {/* Single Row Filter Layout */}
       <Card
@@ -666,6 +424,15 @@ const ChamberRunHours = ({ lab = "TS1" }) => {
               ))}
             </Select>
           </FormControl>
+
+          {!ts2 && data?.machines && (
+            <ChamberDisplayFilter
+              chambers={data.machines}
+              hidden={data.machines.filter((m) => !m.shown).map((m) => m.key)}
+              save={saveShown}
+              intro="Tick the chambers shown on this page; the totals and averages are of these. Instruments (gauges, probes, sensors...) are not ticked to start with. This list is shared: everyone sees the same."
+            />
+          )}
 
           {/* Date Range Filter */}
           <DateRangeFilter
@@ -715,118 +482,19 @@ const ChamberRunHours = ({ lab = "TS1" }) => {
         </Box>
       </Card>
 
-      {/* Charts Section */}
-      <Grid container spacing={3} sx={{ mb: 3 }}>
-        {/* Top Chambers Bar Chart */}
-        <Grid item xs={12} lg={6}>
-          <Card>
-            <CardContent>
-              <Typography variant="h6" sx={{ mb: 2 }}>
-                Top Chambers by Hours
-              </Typography>
-              {filteredChambers.length === 0 ? (
-                <EmptyCard message={emptyStateMessage} />
-              ) : (
-                <ResponsiveContainer width="100%" height={300}>
-                  <BarChart data={topChambersData}>
-                    <CartesianGrid strokeDasharray="3 3" />
-                    <XAxis
-                      dataKey="name"
-                      angle={-45}
-                      textAnchor="end"
-                      height={80}
-                    />
-                    <YAxis />
-                    <RechartsTooltip
-                      formatter={(value) => [`${value}h`, "Total Hours"]}
-                    />
-                    <Bar dataKey="hours" fill="#4caf50" radius={[4, 4, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
-              )}
-            </CardContent>
-          </Card>
-        </Grid>
-
-        {/* Utilization Distribution Chart */}
-        <Grid item xs={12} lg={6}>
-          <Card>
-            <CardContent>
-              <Typography variant="h6" sx={{ mb: 2 }}>
-                Utilization Level Distribution
-              </Typography>
-              {filteredChambers.length === 0 ? (
-                <EmptyCard message={emptyStateMessage} />
-              ) : (
-                <ResponsiveContainer width="100%" height={300}>
-                  <BarChart data={utilizationDistributionData}>
-                    <CartesianGrid strokeDasharray="3 3" />
-                    <XAxis dataKey="level" />
-                    <YAxis />
-                    <RechartsTooltip
-                      formatter={(value) => [`${value} chambers`, "Count"]}
-                    />
-                    <Bar dataKey="count" radius={[4, 4, 0, 0]}>
-                      {utilizationDistributionData.map((entry, index) => (
-                        <Cell key={`cell-${index}`} fill={entry.color} />
-                      ))}
-                    </Bar>
-                  </BarChart>
-                </ResponsiveContainer>
-              )}
-            </CardContent>
-          </Card>
-        </Grid>
-      </Grid>
-
-      {/* Enhanced DataGrid */}
-      <Card>
-        <CardContent>
-          <Typography variant="h6" sx={{ mb: 2 }}>
-            Chamber Details - Sorted by Run Hours
-          </Typography>
-          {filteredChambers.length === 0 ? (
-            <EmptyCard message={emptyStateMessage} />
-          ) : (
-            <Box
-              sx={{
-                "height": 500,
-                "width": "100%",
-                "& .custom-header-color": {
-                  backgroundColor: "#476f95",
-                  color: "whitesmoke",
-                  fontWeight: "bold",
-                  fontSize: "15px",
-                },
-                "mt": 2,
-              }}
-            >
-              <DataGrid
-                rows={chamberTableWithSerialNumbers}
-                columns={columns}
-                sx={{
-                  "&:hover": { cursor: "pointer" },
-                  "& .MuiDataGrid-columnHeader": {
-                    whiteSpace: "normal",
-                    wordWrap: "break-word",
-                  },
-                  "& .MuiDataGrid-cell": {
-                    whiteSpace: "normal",
-                    wordWrap: "break-word",
-                  },
-                }}
-                paginationModel={paginationModel}
-                onPaginationModelChange={setPaginationModel}
-                pageSizeOptions={[25, 50, 100]}
-                disableRowSelectionOnClick
-              />
-            </Box>
-          )}
-        </CardContent>
-      </Card>
+      {filteredChambers.length === 0 ? (
+        <EmptyCard message={emptyStateMessage} />
+      ) : (
+        <>
+          <RunHoursCharts chambers={filteredChambers} charts={data?.charts} all={!searchInputText} />
+          <RunHoursTable rows={filteredChambers} summary={summary} ts2={ts2} />
+        </>
+      )}
     </Box>
   );
 };
+
+const hoursText = (v) => `${Number(v || 0).toLocaleString("en-IN", { maximumFractionDigits: 1 })} h`;
 
 // Simple KPI Card Component
 const KPICard = ({ title, value, icon, color, subtitle }) => {

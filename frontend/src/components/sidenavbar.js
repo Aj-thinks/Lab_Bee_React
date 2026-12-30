@@ -1,3 +1,4 @@
+import BeeIcon from "../Assistant/BeeIcon";
 import { useContext, useState } from "react";
 import { styled, useTheme } from "@mui/material/styles";
 import Box from "@mui/material/Box";
@@ -131,6 +132,7 @@ function loadGroupState() {
 // The CSS selector targets the inner .MuiSvgIcon-root to apply the fill.
 
 function GradientIcon({ children, gradientId }) {
+  if (children?.type === BeeIcon) return children; // a picture, not an svg icon
   return (
     <SvgIcon sx={{ "& .MuiSvgIcon-root": { fill: `url(#${gradientId})` } }}>
       <defs>
